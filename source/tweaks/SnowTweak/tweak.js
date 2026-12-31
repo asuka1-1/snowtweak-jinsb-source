@@ -13,6 +13,7 @@ let loggedProbeStart = false;
 let loggedProbeWindows = false;
 let loggedProbeEmitter = false;
 let loggedProbeAttached = false;
+let loggedCellDiagnostics = false;
 
 function probe(message) {
   try { log("[SnowTweak][Probe] " + message); } catch (_) {}
@@ -78,6 +79,19 @@ function configureEmitter() {
     makeSnowCell(0.25, 42, 0.45),
     makeSnowCell(0.34, 56, 0.25)
   ];
+  if (!loggedCellDiagnostics) {
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i];
+      log("[SnowTweak][Cell] cell" + i
+        + " emissionLongitude=" + readCellValue(cell, "emissionLongitude")
+        + " emissionRange=" + readCellValue(cell, "emissionRange")
+        + " velocity=" + readCellValue(cell, "velocity")
+        + " velocityRange=" + readCellValue(cell, "velocityRange")
+        + " xAcceleration=" + readCellValue(cell, "xAcceleration")
+        + " yAcceleration=" + readCellValue(cell, "yAcceleration"));
+    }
+    loggedCellDiagnostics = true;
+  }
   snowEmitter.setEmitterCells_(cells);
   snowEmitter.setSpeed_(setting("speed", 1));
   snowEmitter.setOpacity_(setting("opacity", 0.85));
@@ -126,6 +140,15 @@ function createEmitter() {
 function readLayerValue(layer, selector) {
   try {
     const value = layer[selector]();
+    try { return String(value); } catch (_) { return "<value not stringifiable>"; }
+  } catch (error) {
+    return "unavailable: " + String(error);
+  }
+}
+
+function readCellValue(cell, selector) {
+  try {
+    const value = cell[selector]();
     try { return String(value); } catch (_) { return "<value not stringifiable>"; }
   } catch (error) {
     return "unavailable: " + String(error);
