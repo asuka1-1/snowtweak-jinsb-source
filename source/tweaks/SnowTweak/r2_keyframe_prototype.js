@@ -6,6 +6,7 @@ const R2_COUNT = 52;
 const R2_DT = 0.05;
 const R2_SAMPLE_EVERY = 5; // 0.25 s; cubic interpolation smooths between samples.
 const R2_MAX_STEPS = 2400;
+const R2_NS_VALUE = cls("NSValue");
 
 function r2Rng(seed) {
   let state = (seed >>> 0) || 1;
@@ -36,7 +37,7 @@ function r2MakeTrack(width, height, random, gustPhase, gustStrength) {
   const values = [];
   const keyTimes = [];
   let t = 0, localGustPhase = gustPhase;
-  values.push(cls("NSValue").valueWithCGPoint_([x, y]));
+  values.push(R2_NS_VALUE.valueWithCGPoint_([x, y]));
   keyTimes.push(0);
   let steps = 0;
 
