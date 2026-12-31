@@ -5,9 +5,9 @@
     {
       "id": "com.snowtweak.jinsb.snow",
       "name": "SnowTweak",
-      "version": "0.1.0-alpha.2",
+      "version": "0.1.0-alpha.3",
       "author": "SnowTweak Reborn",
-      "description": "Experimental SpringBoard snowfall using a native Core Animation emitter. Desktop only; app and lock-screen coverage are not included.",
+      "description": "Experimental SpringBoard snowfall using a native Core Animation emitter. Desktop only; app and lock-screen coverage are not included. Inline-script build; no package download or checksum step.",
       "section": "Appearance",
       "prefs": [
         {
