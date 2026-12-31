@@ -210,11 +210,12 @@ function attachOrResize(reason) {
     const bounds = window.bounds();
     if (!bounds || bounds.length < 4 || !(bounds[2] > 0) || !(bounds[3] > 0)) return;
 
+    const hadEmitterBeforeAttach = !!snowEmitter;
     if (!snowEmitter && !createEmitter()) return;
 
     const hostLayer = window.layer();
     const windowChanged = attachedWindow !== window;
-    const reusedEmitter = !!snowEmitter;
+    const reusedEmitter = hadEmitterBeforeAttach;
     if (windowChanged) {
       if (attachedWindow) snowEmitter.removeFromSuperlayer();
       hostLayer.addSublayer_(snowEmitter);
