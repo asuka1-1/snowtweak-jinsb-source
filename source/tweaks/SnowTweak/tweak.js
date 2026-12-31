@@ -49,7 +49,7 @@ function makeSnowCell(scale, velocity, rateFactor) {
   cell.setVelocity_(velocity);
   cell.setVelocityRange_(velocity * 0.45);
   cell.setEmissionLongitude_(Math.PI / 2);
-  cell.setEmissionRange_(0.24);
+  cell.setEmissionRange_(0.04);
   cell.setYAcceleration_(8);
   cell.setScale_(scale);
   cell.setScaleRange_(scale * 0.45);
