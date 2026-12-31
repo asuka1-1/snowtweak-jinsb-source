@@ -8,6 +8,7 @@ let windowWatcher = null;
 let running = true;
 let snowflakeImage = null;
 let loggedNoWindow = false;
+let loggedGeometry = false;
 
 function setting(key, fallback) {
   const value = Number(pref(key));
@@ -104,6 +105,39 @@ function createEmitter() {
   return true;
 }
 
+
+function readLayerValue(layer, selector) {
+  try {
+    return layer[selector]();
+  } catch (error) {
+    return "unavailable: " + String(error);
+  }
+}
+
+function logGeometrySnapshot(window, hostLayer, bounds) {
+  const snapshot = {
+    windowBounds: bounds,
+    windowFrame: readLayerValue(window, "frame"),
+    hostFrame: readLayerValue(hostLayer, "frame"),
+    hostBounds: readLayerValue(hostLayer, "bounds"),
+    hostPosition: readLayerValue(hostLayer, "position"),
+    hostAnchorPoint: readLayerValue(hostLayer, "anchorPoint"),
+    hostGeometryFlipped: readLayerValue(hostLayer, "isGeometryFlipped"),
+    hostTransform: readLayerValue(hostLayer, "transform"),
+    hostSublayerTransform: readLayerValue(hostLayer, "sublayerTransform"),
+    emitterFrame: readLayerValue(snowEmitter, "frame"),
+    emitterBounds: readLayerValue(snowEmitter, "bounds"),
+    emitterPosition: readLayerValue(snowEmitter, "position"),
+    emitterAnchorPoint: readLayerValue(snowEmitter, "anchorPoint"),
+    emitterGeometryFlipped: readLayerValue(snowEmitter, "isGeometryFlipped"),
+    emitterTransform: readLayerValue(snowEmitter, "transform"),
+    emitterSublayerTransform: readLayerValue(snowEmitter, "sublayerTransform"),
+    emitterPositionSetting: readLayerValue(snowEmitter, "emitterPosition"),
+    emitterSizeSetting: readLayerValue(snowEmitter, "emitterSize")
+  };
+  log("[SnowTweak][Geometry] " + JSON.stringify(snapshot));
+}
+
 function attachOrResize() {
   if (!running) return;
   try {
@@ -131,6 +165,10 @@ function attachOrResize() {
     snowEmitter.setFrame_(bounds);
     snowEmitter.setEmitterPosition_([bounds[2] / 2, 0]);
     snowEmitter.setEmitterSize_([bounds[2], 1]);
+    if (!loggedGeometry) {
+      logGeometrySnapshot(window, hostLayer, bounds);
+      loggedGeometry = true;
+    }
     loggedNoWindow = false;
   } catch (error) {
     log("[SnowTweak] Attach/resize failed safely:", String(error));
