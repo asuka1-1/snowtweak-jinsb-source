@@ -2,9 +2,9 @@
 // NOT loaded by package.json yet. This isolates the old SnowCore motion model
 // and renders each particle with Core Animation keyframes (no JS frame loop).
 
-const R2_COUNT = 52;
+const R2_COUNT = 48;
 const R2_DT = 0.05;
-const R2_SAMPLE_EVERY = 5; // 0.25 s; cubic interpolation smooths between samples.
+const R2_SAMPLE_EVERY = 20; // 1.0 s; cubic interpolation keeps the bridge payload modest.
 const R2_MAX_STEPS = 2400;
 const R2_NS_VALUE = cls("NSValue");
 
