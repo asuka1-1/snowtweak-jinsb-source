@@ -77,7 +77,7 @@ function createEmitter() {
     return false;
   }
 
-  const tintedImage = image.withTintColor_(cls("UIColor").whiteColor());
+  const tintedImage = image.imageWithTintColor_(cls("UIColor").whiteColor());
   const cgImage = tintedImage ? tintedImage.CGImage() : null;
   if (!cgImage) {
     log("[SnowTweak] Could not obtain the snowflake image; refusing to attach.");
