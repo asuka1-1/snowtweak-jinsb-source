@@ -56,7 +56,7 @@ function r2MakeTrack(width, height, random, gustPhase, gustStrength) {
     t += dt;
     steps++;
     if (steps % R2_SAMPLE_EVERY === 0) {
-      values.push(cls("NSValue").valueWithCGPoint_([x, y]));
+      values.push(R2_NS_VALUE.valueWithCGPoint_([x, y]));
       keyTimes.push(t);
     }
   }
@@ -64,8 +64,13 @@ function r2MakeTrack(width, height, random, gustPhase, gustStrength) {
   // End below the screen. The repeat jumps back above the screen, where the
   // discontinuity is invisible, and each flake starts a fresh fall.
   const duration = Math.max(R2_DT, t);
-  values.push(cls("NSValue").valueWithCGPoint_([x0, height + margin]));
-  keyTimes.push(duration);
+  const endPoint = R2_NS_VALUE.valueWithCGPoint_([x0, height + margin]);
+  if (keyTimes[keyTimes.length - 1] >= duration) {
+    values[values.length - 1] = endPoint;
+  } else {
+    values.push(endPoint);
+    keyTimes.push(duration);
+  }
   for (let i = 0; i < keyTimes.length; i++) keyTimes[i] = keyTimes[i] / duration;
 
   return {
