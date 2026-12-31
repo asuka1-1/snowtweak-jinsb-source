@@ -137,7 +137,7 @@ function r2pStart() {
     hostLayer.addSublayer_(container);
     whenGone(container, "setHidden:", 1);
 
-    const random = r2pRandom((Math.floor(Date.now()) >>> 0) ^ 0x51A7E);
+    const random = r2pRandom(0x51A7E);
     const NSValueClass = cls("NSValue");
     const scale = Number(device.scale) || 3;
     for (let i = 0; i < 12; i++) {
