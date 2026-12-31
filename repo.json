@@ -1,0 +1,16 @@
+{
+ "name": "SnowTweak Lab",
+ "description": "Experimental native Core Animation snowfall for Jinsb.",
+ "packages": [
+  {
+   "id": "com.snowtweak.jinsb.snow",
+   "name": "SnowTweak",
+   "version": "0.1.0-alpha.1",
+   "author": "SnowTweak Reborn",
+   "description": "Experimental SpringBoard snowfall using a native Core Animation emitter. Desktop only; app and lock-screen coverage are not included.",
+   "section": "Appearance",
+   "file": "packages/com.snowtweak.jinsb.snow-0.1.0-alpha.1.json",
+   "sha256": "5ba59ebe35090c8a208c4e16be97fa953defb9d370f96f06695caa3013586d47"
+  }
+ ]
+}
