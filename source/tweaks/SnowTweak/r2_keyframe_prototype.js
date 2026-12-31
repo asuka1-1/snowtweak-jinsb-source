@@ -16,7 +16,6 @@ function r2Rng(seed) {
   };
 }
 function r2Range(random, a, b) { return a + (b - a) * random(); }
-function r2Clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
 function r2MakeTrack(width, height, random, gustPhase, gustStrength) {
   const kind = random() < 0.38 ? 1 : 0;
