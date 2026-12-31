@@ -14,6 +14,10 @@ let loggedProbeWindows = false;
 let loggedProbeEmitter = false;
 let loggedProbeAttached = false;
 let loggedCellDiagnostics = false;
+let startCallCount = 0;
+let attachCallCount = 0;
+let createCallCount = 0;
+let stopCallCount = 0;
 
 function probe(message) {
   try { log("[SnowTweak][Probe] " + message); } catch (_) {}
@@ -98,7 +102,8 @@ function configureEmitter() {
 }
 
 function createEmitter() {
-  probe("createEmitter entered");
+  createCallCount++;
+  probe("createEmitter count=" + createCallCount);
   const image = cls("UIImage").systemImageNamed_("snowflake");
   if (!image) {
     log("[SnowTweak] SF Symbol 'snowflake' is unavailable; refusing to attach an empty overlay.");
@@ -155,6 +160,15 @@ function readCellValue(cell, selector) {
   }
 }
 
+function readSublayerCount(layer) {
+  try {
+    const layers = layer.sublayers();
+    return layers ? String(layers.length) : "null";
+  } catch (error) {
+    return "unavailable: " + String(error);
+  }
+}
+
 function logGeometrySnapshot(window, hostLayer, bounds) {
   // Emit plain strings one at a time. Avoid JSON.stringify on Objective-C bridge proxies.
   log("[SnowTweak][Geometry] windowBounds=" + String(bounds));
@@ -177,11 +191,11 @@ function logGeometrySnapshot(window, hostLayer, bounds) {
   log("[SnowTweak][Geometry] emitterSizeSetting=" + readLayerValue(snowEmitter, "emitterSize"));
 }
 
-function attachOrResize() {
+function attachOrResize(reason) {
   if (!running) return;
-  if (!loggedProbeStart) {
-    probe("attachOrResize entered; running=true");
-    loggedProbeStart = true;
+  attachCallCount++;
+  if (reason === "start") {
+    probe("attachOrResize count=" + attachCallCount + " reason=start running=true emitterExists=" + String(!!snowEmitter));
   }
   try {
     const window = findSpringBoardWindow();
@@ -199,7 +213,9 @@ function attachOrResize() {
     if (!snowEmitter && !createEmitter()) return;
 
     const hostLayer = window.layer();
-    if (attachedWindow !== window) {
+    const windowChanged = attachedWindow !== window;
+    const reusedEmitter = !!snowEmitter;
+    if (windowChanged) {
       if (attachedWindow) snowEmitter.removeFromSuperlayer();
       hostLayer.addSublayer_(snowEmitter);
       attachedWindow = window;
@@ -212,6 +228,15 @@ function attachOrResize() {
     snowEmitter.setFrame_(bounds);
     snowEmitter.setEmitterPosition_([bounds[2] / 2, 0]);
     snowEmitter.setEmitterSize_([bounds[2], 1]);
+    if (reason === "start" || windowChanged) {
+      probe("attach result count=" + attachCallCount
+        + " reusedEmitter=" + String(reusedEmitter)
+        + " windowChanged=" + String(windowChanged)
+        + " hostSublayers=" + readSublayerCount(hostLayer)
+        + " emitterSuperlayer=" + readLayerValue(snowEmitter, "superlayer")
+        + " emitterPosition=" + readLayerValue(snowEmitter, "emitterPosition")
+        + " emitterSize=" + readLayerValue(snowEmitter, "emitterSize"));
+    }
     if (!loggedGeometry) {
       probe("geometry snapshot starting");
       logGeometrySnapshot(window, hostLayer, bounds);
@@ -224,19 +249,30 @@ function attachOrResize() {
 }
 
 function startSnow() {
-  probe("startSnow called");
+  startCallCount++;
+  probe("startSnow count=" + startCallCount + " emitterExists=" + String(!!snowEmitter)
+    + " watcherExists=" + String(!!windowWatcher));
   running = true;
-  attachOrResize();
-  if (!windowWatcher) windowWatcher = every(2, attachOrResize);
+  attachOrResize("start");
+  if (!windowWatcher) windowWatcher = every(2, () => attachOrResize("watcher"));
 }
 
 function stopSnow() {
+  stopCallCount++;
+  const hostLayer = attachedWindow ? attachedWindow.layer() : null;
+  probe("stopSnow count=" + stopCallCount
+    + " emitterExists=" + String(!!snowEmitter)
+    + " parentBefore=" + readLayerValue(snowEmitter, "superlayer")
+    + " hostSublayersBefore=" + (hostLayer ? readSublayerCount(hostLayer) : "no-host"));
   running = false;
   if (windowWatcher) {
     windowWatcher();
     windowWatcher = null;
   }
   if (snowEmitter) snowEmitter.removeFromSuperlayer();
+  probe("stopSnow result count=" + stopCallCount
+    + " parentAfter=" + readLayerValue(snowEmitter, "superlayer")
+    + " hostSublayersAfter=" + (hostLayer ? readSublayerCount(hostLayer) : "no-host"));
   attachedWindow = null;
 }
 
