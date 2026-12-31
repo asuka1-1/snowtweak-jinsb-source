@@ -4,6 +4,7 @@
 
 let snowEmitter = null;
 let attachedWindow = null;
+let attachedHostLayer = null;
 let windowWatcher = null;
 let running = true;
 let snowflakeImage = null;
@@ -169,6 +170,16 @@ function readSublayerCount(layer) {
   }
 }
 
+function sameLayerObject(a, b) {
+  if (!a || !b) return false;
+  try {
+    return !!a.isEqual_(b);
+  } catch (error) {
+    probe("isEqual comparison unavailable: " + String(error));
+    return false;
+  }
+}
+
 function logGeometrySnapshot(window, hostLayer, bounds) {
   // Emit plain strings one at a time. Avoid JSON.stringify on Objective-C bridge proxies.
   log("[SnowTweak][Geometry] windowBounds=" + String(bounds));
@@ -214,12 +225,14 @@ function attachOrResize(reason) {
     if (!snowEmitter && !createEmitter()) return;
 
     const hostLayer = window.layer();
-    const windowChanged = attachedWindow !== window;
+    const sameHostLayer = sameLayerObject(hostLayer, attachedHostLayer);
+    const windowChanged = !sameHostLayer;
     const reusedEmitter = hadEmitterBeforeAttach;
     if (windowChanged) {
-      if (attachedWindow) snowEmitter.removeFromSuperlayer();
+      if (attachedHostLayer) snowEmitter.removeFromSuperlayer();
       hostLayer.addSublayer_(snowEmitter);
       attachedWindow = window;
+      attachedHostLayer = hostLayer;
       if (!loggedProbeAttached) {
         probe("emitter added to selected UIWindow layer");
         loggedProbeAttached = true;
@@ -231,8 +244,11 @@ function attachOrResize(reason) {
     snowEmitter.setEmitterSize_([bounds[2], 1]);
     if (reason === "start" || windowChanged) {
       probe("attach result count=" + attachCallCount
+        + " reason=" + String(reason || "unspecified")
         + " reusedEmitter=" + String(reusedEmitter)
         + " windowChanged=" + String(windowChanged)
+        + " sameHostLayer=" + String(sameHostLayer)
+        + " hostMasksToBounds=" + readLayerValue(hostLayer, "masksToBounds")
         + " hostSublayers=" + readSublayerCount(hostLayer)
         + " emitterSuperlayer=" + readLayerValue(snowEmitter, "superlayer")
         + " emitterPosition=" + readLayerValue(snowEmitter, "emitterPosition")
@@ -260,7 +276,7 @@ function startSnow() {
 
 function stopSnow() {
   stopCallCount++;
-  const hostLayer = attachedWindow ? attachedWindow.layer() : null;
+  const hostLayer = attachedHostLayer;
   probe("stopSnow count=" + stopCallCount
     + " emitterExists=" + String(!!snowEmitter)
     + " parentBefore=" + readLayerValue(snowEmitter, "superlayer")
@@ -275,6 +291,7 @@ function stopSnow() {
     + " parentAfter=" + readLayerValue(snowEmitter, "superlayer")
     + " hostSublayersAfter=" + (hostLayer ? readSublayerCount(hostLayer) : "no-host"));
   attachedWindow = null;
+  attachedHostLayer = null;
 }
 
 probe("script evaluated; starting SnowTweak");
