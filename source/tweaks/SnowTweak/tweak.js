@@ -108,34 +108,33 @@ function createEmitter() {
 
 function readLayerValue(layer, selector) {
   try {
-    return layer[selector]();
+    const value = layer[selector]();
+    try { return String(value); } catch (_) { return "<value not stringifiable>"; }
   } catch (error) {
     return "unavailable: " + String(error);
   }
 }
 
 function logGeometrySnapshot(window, hostLayer, bounds) {
-  const snapshot = {
-    windowBounds: bounds,
-    windowFrame: readLayerValue(window, "frame"),
-    hostFrame: readLayerValue(hostLayer, "frame"),
-    hostBounds: readLayerValue(hostLayer, "bounds"),
-    hostPosition: readLayerValue(hostLayer, "position"),
-    hostAnchorPoint: readLayerValue(hostLayer, "anchorPoint"),
-    hostGeometryFlipped: readLayerValue(hostLayer, "isGeometryFlipped"),
-    hostTransform: readLayerValue(hostLayer, "transform"),
-    hostSublayerTransform: readLayerValue(hostLayer, "sublayerTransform"),
-    emitterFrame: readLayerValue(snowEmitter, "frame"),
-    emitterBounds: readLayerValue(snowEmitter, "bounds"),
-    emitterPosition: readLayerValue(snowEmitter, "position"),
-    emitterAnchorPoint: readLayerValue(snowEmitter, "anchorPoint"),
-    emitterGeometryFlipped: readLayerValue(snowEmitter, "isGeometryFlipped"),
-    emitterTransform: readLayerValue(snowEmitter, "transform"),
-    emitterSublayerTransform: readLayerValue(snowEmitter, "sublayerTransform"),
-    emitterPositionSetting: readLayerValue(snowEmitter, "emitterPosition"),
-    emitterSizeSetting: readLayerValue(snowEmitter, "emitterSize")
-  };
-  log("[SnowTweak][Geometry] " + JSON.stringify(snapshot));
+  // Emit plain strings one at a time. Avoid JSON.stringify on Objective-C bridge proxies.
+  log("[SnowTweak][Geometry] windowBounds=" + String(bounds));
+  log("[SnowTweak][Geometry] windowFrame=" + readLayerValue(window, "frame"));
+  log("[SnowTweak][Geometry] hostFrame=" + readLayerValue(hostLayer, "frame"));
+  log("[SnowTweak][Geometry] hostBounds=" + readLayerValue(hostLayer, "bounds"));
+  log("[SnowTweak][Geometry] hostPosition=" + readLayerValue(hostLayer, "position"));
+  log("[SnowTweak][Geometry] hostAnchorPoint=" + readLayerValue(hostLayer, "anchorPoint"));
+  log("[SnowTweak][Geometry] hostGeometryFlipped=" + readLayerValue(hostLayer, "isGeometryFlipped"));
+  log("[SnowTweak][Geometry] hostTransform=" + readLayerValue(hostLayer, "transform"));
+  log("[SnowTweak][Geometry] hostSublayerTransform=" + readLayerValue(hostLayer, "sublayerTransform"));
+  log("[SnowTweak][Geometry] emitterFrame=" + readLayerValue(snowEmitter, "frame"));
+  log("[SnowTweak][Geometry] emitterBounds=" + readLayerValue(snowEmitter, "bounds"));
+  log("[SnowTweak][Geometry] emitterPosition=" + readLayerValue(snowEmitter, "position"));
+  log("[SnowTweak][Geometry] emitterAnchorPoint=" + readLayerValue(snowEmitter, "anchorPoint"));
+  log("[SnowTweak][Geometry] emitterGeometryFlipped=" + readLayerValue(snowEmitter, "isGeometryFlipped"));
+  log("[SnowTweak][Geometry] emitterTransform=" + readLayerValue(snowEmitter, "transform"));
+  log("[SnowTweak][Geometry] emitterSublayerTransform=" + readLayerValue(snowEmitter, "sublayerTransform"));
+  log("[SnowTweak][Geometry] emitterPositionSetting=" + readLayerValue(snowEmitter, "emitterPosition"));
+  log("[SnowTweak][Geometry] emitterSizeSetting=" + readLayerValue(snowEmitter, "emitterSize"));
 }
 
 function attachOrResize() {
