@@ -10,7 +10,7 @@
    "description": "Experimental SpringBoard snowfall using a native Core Animation emitter. Desktop only; app and lock-screen coverage are not included.",
    "section": "Appearance",
    "file": "packages/com.snowtweak.jinsb.snow-0.1.0-alpha.2.json",
-   "sha256": "cd29f2815bb4021b0bc2928153c2c2d38d65dbe25c9831052abf388f6ef9d005"
+   "sha256": "ca8a2fd88ed4f0c626175637693ad72e7a8cae34ef523a90298a94bff9e519f5"
   }
  ]
 }
