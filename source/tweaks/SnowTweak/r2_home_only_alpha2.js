@@ -71,14 +71,15 @@ function r2pMakeParticle(container, index, width, height, image, scale, random, 
   const opacityValues = [];
   let elapsed = 0;
   let x = r2pBetween(random, size, Math.max(size + 1, width - size));
-  const initialDelay = r2pBetween(random, 0, 16);
+  const initialY = -size - r2pBetween(random, 0, height * 0.72);
 
-  // Start at a randomized phase, then precompute six distinct respawn tracks.
-  elapsed += initialDelay;
+  // Start particles at randomized vertical phases, then precompute six distinct respawn tracks.
   const totalTimeline = [];
   for (let cycle = 0; cycle < R2P_CYCLES; cycle++) {
     const speed = r2pBetween(random, 34, 76);
-    const duration = (height + size * 2) / speed;
+    const startY = cycle === 0 ? initialY : -size;
+    const travelDistance = height + size - startY;
+    const duration = travelDistance / speed;
     const drift = r2pBetween(random, -34, 34);
     const sway = r2pBetween(random, 7, 24);
     const swayPhase = r2pBetween(random, 0, Math.PI * 2);
@@ -124,7 +125,7 @@ function r2pMakeParticle(container, index, width, height, image, scale, random, 
   if (!layer) throw new Error("CALayer unavailable for particle " + index);
   layer.setName_("com.snowtweak.r2p2.particle." + index);
   layer.setBounds_([0, 0, size, size]);
-  layer.setPosition_([totalTimeline[0].topX, -size]);
+  layer.setPosition_([totalTimeline[0].topX, totalTimeline[0].startY]);
   layer.setContents_(image);
   layer.setContentsScale_(scale);
   layer.setOpacity_(0);
