@@ -1,12 +1,9 @@
 // SnowTweak R2 — read-only home-screen layer diagnostic.
 // No CALayer/UIView creation, mutation, animation, or attachment occurs.
 // Runs only after an explicit OFF -> ON toggle.
-
 function r2dLog(s) { try { log("[SnowTweak][R2D] " + s); } catch (_) {} }
 function r2dSafe(obj, method, fallback) {
-  try {
-    if (obj && typeof obj[method] === "function") return obj[method]();
-  } catch (_) {}
+  try { if (obj && typeof obj[method] === "function") return obj[method](); } catch (_) {}
   return fallback;
 }
 function r2dClass(obj) {
@@ -39,9 +36,8 @@ function r2dDump() {
     const roots = views("SBRootFolderView") || [];
     r2dLog("BEGIN roots=" + roots.length);
     for (let i = 0; i < roots.length; i++) {
-      const root = roots[i];
-      r2dDescribeView(root, "ROOT[" + i + "]");
-      let current = root;
+      let current = roots[i];
+      r2dDescribeView(current, "ROOT[" + i + "]");
       for (let depth = 0; depth < 8 && current; depth++) {
         r2dDescribeView(current, "VIEW_UP[" + i + "][" + depth + "]");
         const layer = r2dSafe(current, "layer", null);
@@ -52,18 +48,15 @@ function r2dDump() {
             r2dDescribeLayer(parent, "PARENT_LAYER[" + i + "][" + depth + "]");
             const siblings = r2dSafe(parent, "sublayers", []) || [];
             r2dLog("PARENT_SIBLINGS[" + i + "][" + depth + "] count=" + siblings.length);
-            for (let j = 0; j < Math.min(siblings.length, 24); j++) {
+            for (let j = 0; j < Math.min(siblings.length, 24); j++)
               r2dDescribeLayer(siblings[j], "SIBLING[" + i + "][" + depth + "][" + j + "]");
-            }
           }
         }
         current = r2dSafe(current, "superview", null);
       }
     }
     r2dLog("END");
-  } catch (e) {
-    r2dLog("DIAGNOSTIC_ERROR " + String(e));
-  }
+  } catch (e) { r2dLog("DIAGNOSTIC_ERROR " + String(e)); }
 }
 r2dLog("loaded inert; waiting for explicit OFF -> ON toggle");
 onSwitch(on => { if (on) r2dDump(); });
