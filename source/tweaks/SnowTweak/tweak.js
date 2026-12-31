@@ -9,6 +9,14 @@ let running = true;
 let snowflakeImage = null;
 let loggedNoWindow = false;
 let loggedGeometry = false;
+let loggedProbeStart = false;
+let loggedProbeWindows = false;
+let loggedProbeEmitter = false;
+let loggedProbeAttached = false;
+
+function probe(message) {
+  try { log("[SnowTweak][Probe] " + message); } catch (_) {}
+}
 
 function setting(key, fallback) {
   const value = Number(pref(key));
@@ -17,6 +25,10 @@ function setting(key, fallback) {
 
 function findSpringBoardWindow() {
   const windows = views("UIWindow");
+  if (!loggedProbeWindows) {
+    probe("window-query returned " + String(windows ? windows.length : "null") + " UIWindow entries");
+    loggedProbeWindows = true;
+  }
   let fallback = null;
   let selected = null;
   let lowestLevel = Infinity;
@@ -72,6 +84,7 @@ function configureEmitter() {
 }
 
 function createEmitter() {
+  probe("createEmitter entered");
   const image = cls("UIImage").systemImageNamed_("snowflake");
   if (!image) {
     log("[SnowTweak] SF Symbol 'snowflake' is unavailable; refusing to attach an empty overlay.");
@@ -99,6 +112,10 @@ function createEmitter() {
   snowEmitter.setZPosition_(10000);
   snowEmitter.setContentsScale_(Number(device.scale) || 3);
   configureEmitter();
+  if (!loggedProbeEmitter) {
+    probe("CAEmitterLayer created and configured");
+    loggedProbeEmitter = true;
+  }
 
   // If Jinsb exits unexpectedly, SpringBoard hides the emitter itself.
   whenGone(snowEmitter, "setHidden:", 1);
@@ -139,6 +156,10 @@ function logGeometrySnapshot(window, hostLayer, bounds) {
 
 function attachOrResize() {
   if (!running) return;
+  if (!loggedProbeStart) {
+    probe("attachOrResize entered; running=true");
+    loggedProbeStart = true;
+  }
   try {
     const window = findSpringBoardWindow();
     if (!window) {
@@ -159,12 +180,17 @@ function attachOrResize() {
       if (attachedWindow) snowEmitter.removeFromSuperlayer();
       hostLayer.addSublayer_(snowEmitter);
       attachedWindow = window;
+      if (!loggedProbeAttached) {
+        probe("emitter added to selected UIWindow layer");
+        loggedProbeAttached = true;
+      }
     }
 
     snowEmitter.setFrame_(bounds);
     snowEmitter.setEmitterPosition_([bounds[2] / 2, 0]);
     snowEmitter.setEmitterSize_([bounds[2], 1]);
     if (!loggedGeometry) {
+      probe("geometry snapshot starting");
       logGeometrySnapshot(window, hostLayer, bounds);
       loggedGeometry = true;
     }
@@ -175,6 +201,7 @@ function attachOrResize() {
 }
 
 function startSnow() {
+  probe("startSnow called");
   running = true;
   attachOrResize();
   if (!windowWatcher) windowWatcher = every(2, attachOrResize);
@@ -190,6 +217,7 @@ function stopSnow() {
   attachedWindow = null;
 }
 
+probe("script evaluated; starting SnowTweak");
 startSnow();
 onPrefs(() => configureEmitter());
 onSwitch(on => {
