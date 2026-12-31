@@ -5,12 +5,12 @@
   {
    "id": "com.snowtweak.jinsb.snow",
    "name": "SnowTweak",
-   "version": "0.1.0-alpha.1",
+   "version": "0.1.0-alpha.2",
    "author": "SnowTweak Reborn",
    "description": "Experimental SpringBoard snowfall using a native Core Animation emitter. Desktop only; app and lock-screen coverage are not included.",
    "section": "Appearance",
-   "file": "packages/com.snowtweak.jinsb.snow-0.1.0-alpha.1.json",
-   "sha256": "d40b57c77ae62cd9d16cc578e9a550bb03d9d5d02b6665e12f9b143af51299c8"
+   "file": "packages/com.snowtweak.jinsb.snow-0.1.0-alpha.2.json",
+   "sha256": "cd29f2815bb4021b0bc2928153c2c2d38d65dbe25c9831052abf388f6ef9d005"
   }
  ]
 }
