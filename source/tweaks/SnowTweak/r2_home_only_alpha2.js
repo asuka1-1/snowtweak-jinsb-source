@@ -95,7 +95,6 @@ function r2pMakeParticle(container, index, width, height, image, scale, random, 
       visible: elapsed + 0.35,
       bottom: elapsed + duration,
       fade: elapsed + duration + 0.12,
-      nextVisible: elapsed + duration + 0.48,
       topX, midX, bottomX, nextX,
       duration, rotation
     });
@@ -118,8 +117,9 @@ function r2pMakeParticle(container, index, width, height, image, scale, random, 
       track.midX, height * 0.52, alpha);
     addPoint(track.bottom, track.bottomX, height + sizeOffset, alpha);
     addPoint(track.fade, track.bottomX, height + sizeOffset, 0);
-    addPoint(track.nextVisible, track.nextX, -sizeOffset, alpha);
   }
+  const finalTrack = totalTimeline[totalTimeline.length - 1];
+  addPoint(totalDuration, finalTrack.nextX, -size, 0);
 
   const layer = cls("CALayer").layer();
   if (!layer) throw new Error("CALayer unavailable for particle " + index);
