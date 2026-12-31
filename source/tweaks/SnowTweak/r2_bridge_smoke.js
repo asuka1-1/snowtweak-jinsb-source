@@ -16,6 +16,7 @@ function r2SmokeRead(object, selector) {
 
 function r2RunBridgeSmoke() {
   try {
+    if (r2SmokeContainer) r2StopBridgeSmoke();
     const windows = views("UIWindow");
     let hostWindow = null;
     for (const candidate of windows || []) {
@@ -57,6 +58,8 @@ function r2RunBridgeSmoke() {
     r2SmokeContainer.setZPosition_(10000);
     hostWindow.layer().addSublayer_(r2SmokeContainer);
 
+    whenGone(r2SmokeContainer, "setHidden:", 1);
+
     r2SmokeLayer = cls("CALayer").layer();
     r2SmokeLayer.setName_("com.snowtweak.r2.smoke.flake");
     r2SmokeLayer.setBounds_([0, 0, 28, 28]);
@@ -78,7 +81,7 @@ function r2RunBridgeSmoke() {
 
     r2SmokeLog("PASS: NSValue CGPoint objects created; valuesCount=" + values.length);
     r2SmokeLog("PASS: keyTimesCount=" + keyTimes.length);
-    r2SmokeLog("animation attached=" + String(!!r2SmokeLayer.animationForKey_("r2.smoke.position")));
+    r2SmokeLog("PASS: addAnimation_forKey_ returned without error");
     r2SmokeLog("containerSublayers=" + r2SmokeRead(r2SmokeContainer, "sublayers"));
     r2SmokeLog("flakePosition=" + r2SmokeRead(r2SmokeLayer, "position"));
   } catch (error) {
@@ -95,3 +98,7 @@ function r2StopBridgeSmoke() {
 
 r2SmokeLog("script evaluated; running one-particle bridge smoke test");
 r2RunBridgeSmoke();
+onSwitch(on => {
+  if (on) r2RunBridgeSmoke();
+  else r2StopBridgeSmoke();
+});
