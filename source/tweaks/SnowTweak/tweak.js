@@ -1,4 +1,4 @@
-// SnowTweak — single-flake keyframe proof of concept for Jinsb.
+// SnowTweak — single-flake keyframe proof of concept for Jinsb (proto.5 diagnostics).
 // This branch deliberately creates ONE CALayer and ONE CAKeyframeAnimation.
 // No CAEmitterLayer, JS per-frame loop, custom Objective-C subclass, or dylib.
 
@@ -24,87 +24,132 @@ function findHomeScreenHost() {
   let selected = null;
   let selectedBounds = null;
   let selectedInsertIndex = -1;
-  let inventory = [];
+  const inventory = [];
 
-  // Jinsb's bundled Atria source identifies SBRootFolderView as the iOS 17+
-  // Home Screen icon container, including the path checked on iOS 27.2.
-  for (const root of roots) {
-    try {
-      if (root.isHidden() || Number(root.alpha()) < 0.01) continue;
-      const bounds = root.bounds();
-      const window = root.window();
-      if (!window || window.isHidden() || !window.isKeyWindow()) continue;
-      if (!bounds || bounds.length < 4 || !(bounds[2] > 0) || !(bounds[3] > 0)) continue;
+  // Diagnostic-only revision: inspect every eligibility gate independently.
+  // The acceptance conditions and insertion strategy remain unchanged.
+  for (let rootIndex = 0; rootIndex < roots.length; rootIndex++) {
+    const root = roots[rootIndex];
+    const state = [];
+    let rootHidden;
+    let rootAlpha;
+    let bounds;
+    let window;
+    let windowHidden;
+    let windowKey;
+    let iconLists;
+    let dock;
+    let subviews;
+    let readError = null;
 
-      const iconLists = root.iconListViews();
-      const dock = root.dockView();
-      const subviews = root.subviews();
-      if (!iconLists || iconLists.length === 0 || !subviews) {
-        inventory.push("root candidate lacks iconListViews/subviews");
-        continue;
-      }
+    try { rootHidden = root.isHidden(); state.push("rootHidden=" + rootHidden); }
+    catch (error) { readError = "isHidden: " + String(error); state.push("rootHidden=ERROR"); }
 
-      // Insert before the earliest icon page or dock child. This preserves
-      // earlier background siblings while keeping snow behind icons and dock.
-      let insertIndex = subviews.length;
-      let matched = 0;
-      const protectedViews = [];
-      for (const iconList of iconLists) protectedViews.push(iconList);
-      if (dock) protectedViews.push(dock);
+    try { rootAlpha = Number(root.alpha()); state.push("rootAlpha=" + rootAlpha); }
+    catch (error) { if (!readError) readError = "alpha: " + String(error); state.push("rootAlpha=ERROR"); }
 
-      for (const protectedView of protectedViews) {
-        for (let i = 0; i < subviews.length; i++) {
-          if (subviews[i].isEqual_(protectedView)) {
-            if (i < insertIndex) insertIndex = i;
-            matched++;
-            break;
-          }
+    try { bounds = root.bounds(); state.push("bounds=" + String(bounds)); }
+    catch (error) { if (!readError === false) {} if (!readError) readError = "bounds: " + String(error); state.push("bounds=ERROR"); }
+
+    try { window = root.window(); state.push("window=" + (window ? String(window) : "nil")); }
+    catch (error) { if (!readError) readError = "window: " + String(error); state.push("window=ERROR"); }
+
+    if (window) {
+      try { windowHidden = window.isHidden(); state.push("windowHidden=" + windowHidden); }
+      catch (error) { if (!readError) readError = "window.isHidden: " + String(error); state.push("windowHidden=ERROR"); }
+      try { windowKey = window.isKeyWindow(); state.push("windowKey=" + windowKey); }
+      catch (error) { if (!readError) readError = "window.isKeyWindow: " + String(error); state.push("windowKey=ERROR"); }
+    } else {
+      state.push("windowHidden=n/a,windowKey=n/a");
+    }
+
+    if (!readError && !rootHidden && rootAlpha >= 0.01 && window && !windowHidden && windowKey
+        && bounds && bounds.length >= 4 && bounds[2] > 0 && bounds[3] > 0) {
+      try { iconLists = root.iconListViews(); state.push("iconLists=" + (iconLists ? iconLists.length : "nil")); }
+      catch (error) { readError = "iconListViews: " + String(error); state.push("iconLists=ERROR"); }
+      try { dock = root.dockView(); state.push("dock=" + !!dock); }
+      catch (error) { if (!readError) readError = "dockView: " + String(error); state.push("dock=ERROR"); }
+      try { subviews = root.subviews(); state.push("subviews=" + (subviews ? subviews.length : "nil")); }
+      catch (error) { if (!readError) readError = "subviews: " + String(error); state.push("subviews=ERROR"); }
+    } else {
+      state.push("iconLists/dock/subviews=not-read-before-eligibility");
+    }
+
+    let reject = "eligible";
+    if (readError) reject = "getter-error(" + readError + ")";
+    else if (rootHidden) reject = "root-hidden";
+    else if (rootAlpha < 0.01) reject = "root-alpha-below-0.01";
+    else if (!window) reject = "root-window-nil";
+    else if (windowHidden) reject = "window-hidden";
+    else if (!windowKey) reject = "window-not-key";
+    else if (!bounds || bounds.length < 4 || !(bounds[2] > 0) || !(bounds[3] > 0)) reject = "invalid-bounds";
+
+    inventory.push("candidate#" + rootIndex + " " + String(root) + " {" + state.join(",") + "} gate=" + reject);
+    if (reject !== "eligible") continue;
+
+    if (!iconLists || iconLists.length === 0 || !subviews) {
+      inventory.push("candidate#" + rootIndex + " rejected=missing-iconListViews-or-subviews");
+      continue;
+    }
+
+    // Insert before the earliest icon page or dock child. This preserves
+    // earlier background siblings while keeping snow behind icons and dock.
+    let insertIndex = subviews.length;
+    let matched = 0;
+    const protectedViews = [];
+    for (const iconList of iconLists) protectedViews.push(iconList);
+    if (dock) protectedViews.push(dock);
+
+    for (const protectedView of protectedViews) {
+      for (let i = 0; i < subviews.length; i++) {
+        if (subviews[i].isEqual_(protectedView)) {
+          if (i < insertIndex) insertIndex = i;
+          matched++;
+          break;
         }
       }
-      if (matched === 0 || insertIndex >= subviews.length) {
-        inventory.push("root candidate could not locate icon/dock children in subviews");
-        continue;
-      }
-
-      const childSummary = [];
-      for (let i = 0; i < subviews.length && i < 14; i++) {
-        try {
-          childSummary.push(i + ":" + String(subviews[i]) + "@" + String(subviews[i].frame()));
-        } catch (_) {}
-      }
-      const parentSummary = [];
-      const ancestorChildrenSummary = [];
-      let parent = root.superview();
-      for (let depth = 0; parent && depth < 5; depth++) {
-        try {
-          parentSummary.push(String(parent) + "@" + String(parent.frame()));
-          const siblings = parent.subviews();
-          const siblingSummary = [];
-          for (let i = 0; i < siblings.length && i < 12; i++) {
-            try {
-              siblingSummary.push(i + ":" + String(siblings[i]) + "@" + String(siblings[i].frame()));
-            } catch (_) {}
-          }
-          ancestorChildrenSummary.push("depth=" + depth + ",count=" + siblings.length
-            + ",children=[" + siblingSummary.join(" | ") + "]");
-        } catch (_) {}
-        parent = parent.superview();
-      }
-
-      inventory.push("root=" + String(root) + ",windowKey=true,bounds=" + String(bounds)
-        + ",iconLists=" + iconLists.length + ",dock=" + !!dock
-        + ",subviews=" + subviews.length + ",insertIndex=" + insertIndex
-        + ",clips=" + !!root.clipsToBounds()
-        + ",children=[" + childSummary.join(" | ") + "]"
-        + ",parents=[" + parentSummary.join(" < ") + "]"
-        + ",ancestorChildren=[" + ancestorChildrenSummary.join(" || ") + "]");
-      selected = root;
-      selectedBounds = bounds;
-      selectedInsertIndex = insertIndex;
-      break;
-    } catch (error) {
-      inventory.push("root candidate error=" + String(error));
     }
+    if (matched === 0 || insertIndex >= subviews.length) {
+      inventory.push("candidate#" + rootIndex + " rejected=icon-dock-not-found-in-subviews");
+      continue;
+    }
+
+    const childSummary = [];
+    for (let i = 0; i < subviews.length && i < 14; i++) {
+      try {
+        childSummary.push(i + ":" + String(subviews[i]) + "@" + String(subviews[i].frame()));
+      } catch (_) {}
+    }
+    const parentSummary = [];
+    const ancestorChildrenSummary = [];
+    let parent = root.superview();
+    for (let depth = 0; parent && depth < 5; depth++) {
+      try {
+        parentSummary.push(String(parent) + "@" + String(parent.frame()));
+        const siblings = parent.subviews();
+        const siblingSummary = [];
+        for (let i = 0; i < siblings.length && i < 12; i++) {
+          try {
+            siblingSummary.push(i + ":" + String(siblings[i]) + "@" + String(siblings[i].frame()));
+          } catch (_) {}
+        }
+        ancestorChildrenSummary.push("depth=" + depth + ",count=" + siblings.length
+          + ",children=[" + siblingSummary.join(" | ") + "]");
+      } catch (_) {}
+      parent = parent.superview();
+    }
+
+    inventory.push("root=" + String(root) + ",windowKey=true,bounds=" + String(bounds)
+      + ",iconLists=" + iconLists.length + ",dock=" + !!dock
+      + ",subviews=" + subviews.length + ",insertIndex=" + insertIndex
+      + ",clips=" + !!root.clipsToBounds()
+      + ",children=[" + childSummary.join(" | ") + "]"
+      + ",parents=[" + parentSummary.join(" < ") + "]"
+      + ",ancestorChildren=[" + ancestorChildrenSummary.join(" || ") + "]");
+    selected = root;
+    selectedBounds = bounds;
+    selectedInsertIndex = insertIndex;
+    break;
   }
 
   if (!loggedWindowInventory && roots.length > 0) {
@@ -122,7 +167,6 @@ function findHomeScreenHost() {
   }
   return selected ? { view: selected, bounds: selectedBounds, insertIndex: selectedInsertIndex } : null;
 }
-
 function removeFlake() {
   const view = flakeView;
   if (!view) return;
