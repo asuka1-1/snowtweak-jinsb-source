@@ -1,9 +1,10 @@
 # SnowTweak — proto.17 P0 read-only observer 0.1.0-proto.17
 
-> P0 revision 2: a sample now requires all six flakes attached to one parent, a
-> partial set stops the window, a read failure names its call site, and an
-> unnamed container is an explicit `UNKNOWN` that can never bridge two
-> violations.
+> P0 revision 3: a sample requires all six flakes attached to one parent, a
+> partial set stops the window, a read failure names its call site, an unnamed
+> container is an explicit `UNKNOWN` that can never bridge two violations, an
+> identity is only claimed between two parsed pointers, and the cached
+> `contentVisibility` child is revalidated against its container on every tick.
 
 This branch (`proto17-p0-readonly`) is the proto.16 package plus **one**
 addition: the proto.17 P0 sibling-order observer. It is read-only. The snowfall
@@ -60,6 +61,7 @@ built to stay bounded rather than to assume it is free:
 | violation counting | a tick counts only outside the silence window |
 | no-host limit | 10 consecutive ticks without a resolvable parent → `reason=no-host` |
 | call budget | 128 bridge calls per tick; over budget → `reason=read-budget` |
+| read cost | a steady tick costs 27 calls and 13 description reads on the mock host; the three `VIS_RESOLVE_MAX` scans of an unnameable container cost 4 calls each |
 | sample validity | only `flakes=6/6` with one shared parent produces a sample |
 
 ## What to look for on the device
@@ -68,7 +70,7 @@ built to stay bounded rather than to assume it is free:
 |---|---|
 | `PROTO17 timer-started gen=1 interval=2s maxTicks=90 handleKind=…` | the timer was armed; `handleKind` reports whether `every()` returned a function or an object with `.cancel()` |
 | `PROTO17 p0 tick=N/90 … state=OBSERVE` | one observation tick, followed by four evidence lines |
-| `  parent=0x… class=SBRootFolderView folder=<uuid> page=<n> vis=<v> siblings=<n>` | the shared parent, its folder UUID, page index and what the icon scroll view reports for `contentVisibility` |
+| `  parent=0x… class=SBRootFolderView folder=<uuid> page=<n> vis=<v> visState=<ok\|stale\|unknown\|none> siblings=<n>` | the shared parent, its folder UUID, page index, what the icon scroll view reports for `contentVisibility`, and whether that value came from a child revalidated against the live container this tick |
 | `  container=0x… cIndex=<n> flakes=6/6 idx=[…] order=<f…> orderOK=<0/1> baseline=<f…>` | the icon content container and where each of the six flakes sits |
 | `  nonFlake=[0x…,…] len=<n>` | the complete ordered pointer list of the non-flake siblings: this is what must never be reordered |
 | `  flags belowC=<0/1/?> contig=<0/1> violated=<0/1> unknown=<0/1> transition=<…> calls=<n> desc=<n> chars=<n> subviews=<n>` | `belowC=1` means all six flakes are drawn under the icon container, i.e. healthy; `unknown=1` means the container could not be named, which is neither healthy nor a violation |
@@ -80,6 +82,9 @@ built to stay bounded rather than to assume it is free:
 | `CONTAINER_UNKNOWN tick=… streak reset` | the container could not be resolved; the violation streak is cleared so no violation can be counted across the gap |
 | `PROTO17 FAILED read-error … where=…` | a read threw (or returned an unavailable value); `where` names the failing call, and the window stops instead of reporting a half-observed tick |
 | `PROTO17 FAILED read-budget-exceeded … calls=… budget=128` | the tick crossed the read budget; the window stops |
+| `VIS_CACHE_INVALID tick=… reason=detached\|superview-changed` | the cached `contentVisibility` child is no longer a child of the container: the value is dropped and rebuilt from the live tree |
+| `VIS_UNRESOLVED` / `VIS_UNKNOWN … attempts=3` | no child of the container reports `contentVisibility`; after three scans the negative verdict is cached and `vis` is reported as `?` until the container is re-resolved or the context changes |
+| `PROTO17 FAILED identity-unavailable … where=… object=…` | a required object (a flake, the parent, a sibling, the container) produced no parseable pointer; two unparsed values are never compared and the window stops |
 | `PROTO17 FAILED identity-inconsistent … reason=…` | contradictory identity (`flakes-share-different-parents`, `flake-missing-from-parent-siblings`, `duplicate-sibling-slot`, `identity-selftest-failed`); the window stops |
 | `PROTO17 stop() reason=… ticks=… totalViolations=… keptHandles=…` | observer terminated; `keptHandles` is non-zero only if a cancel call itself failed |
 
@@ -105,12 +110,12 @@ the package manifest and repository index.
 
 ## Byte identity with proto.16
 
-The integration is insertion-only: three spans, 26950 characters in total
-(26489 + 261 + 200). Deleting all three from the proto.17 script reproduces the
+The integration is insertion-only: three spans, 35784 characters in total
+(35323 + 261 + 200). Deleting all three from the proto.17 script reproduces the
 proto.16 script byte-for-byte — 42988 characters, sha256
 `f6a36545ef2d495c1e9d0d16771736cce004a951f87dd45f52e515664849aa80`. The proto.17
-script itself is 69938 characters, sha256
-`c4f321e516190255717b822d8190e319ded7f31c14abf21499c3c2483406674d`.
+script itself is 78772 characters, sha256
+`35822dda85fa0b9e838b28dbabef110b6091116e09ae32c2b87e675ab1589194`.
 
 The same audit also confirms that `makeFlakes()`, `attachOrRefresh()`,
 `removeFlakes()`, the six `FLAKE_*` constants and the proto.16 Probe 2 block are

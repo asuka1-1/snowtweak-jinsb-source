@@ -1148,6 +1148,34 @@ const probe2 = (function () {
 // read already proven on this device: folder UUID, currentPageIndex and
 // contentVisibility all appear inside the SBRootFolderView description, so no
 // unproven selector (folder(), currentPageIndex(), contentVisibility()) is used.
+//
+// v3 keeps three promises the earlier revisions only half made:
+//
+//   identity  A pointer is an identity only when it parses. Two unparsed values
+//             are never compared and never count as "the same object": the tick
+//             stops with FAILED identity-unavailable and names the object whose
+//             identity could not be established.
+//
+//   location  Every bridge access carries its call site -- String(), superview(),
+//             subviews(), frame(), list.length, list[i], f.length, f[i] and
+//             Number(f[i]) -- so a thrown exception is reported once by tick()
+//             as FAILED read-error with where=..., and the window stops. A legal
+//             null, an empty object and an unavailable value stay distinct from
+//             an exception and never stop the window.
+//
+//   cache     The contentVisibility child is revalidated against the container it
+//             was resolved from on every tick. It is dropped when it no longer
+//             belongs to that container, and when a replacement cannot be named
+//             the tick reports visState=unknown instead of reusing the old value.
+//             A container's child list is only scanned on (re)resolution, at most
+//             VIS_RESOLVE_MAX times per container shape -- re-armed only by a
+//             real transition -- so no tick can start an unbounded scan and no
+//             tick can pay for one twice.
+//
+// state= is the container verdict (SILENCE / UNKNOWN / OBSERVE) and visState= is
+// the visibility-cache verdict (ok / stale / unknown / none). They are reported
+// separately on purpose: an unnamed container is not the same event as an
+// unnamed visibility child.
 const proto17 = (function () {
   let active = false;
   let cancelHandles = [];
@@ -1163,6 +1191,14 @@ const proto17 = (function () {
   // Cost guard. One tick on the real device must stay far below this, and if a
   // single tick ever exceeds it the window stops instead of hammering the pump.
   const CALL_BUDGET = 128;
+
+  // A container whose visibility child cannot be named is retried at most this
+  // many times; after that the negative verdict is cached per container shape so
+  // that no later tick starts another child scan.
+  const VIS_RESOLVE_MAX = 3;
+
+  // A pointer is an identity only when it parses as a real address.
+  const PTR_RE = /^0x[0-9a-f]{4,}$/;
 
   // Observation memory of the current epoch. Nothing here is ever written back
   // to the host.
@@ -1202,8 +1238,15 @@ const proto17 = (function () {
   // cached object stops being one of the parent's children.
   let containerPtr = "";
   let containerView = null;
+
+  // Visibility-child cache: revalidated every tick, never trusted on the
+  // strength of an old pointer.
   let visKid = null;
   let visResolved = false;
+  let visAttempts = 0;
+  let visGiveUpKey = "";
+  let visRescans = 0;
+  let visUnknownTicks = 0;
   let unresolvedKey = "";
 
   function note17(message) {
@@ -1211,14 +1254,23 @@ const proto17 = (function () {
   }
 
   // ---- read primitives -------------------------------------------------
-  // Three outcomes are kept apart on purpose, and only the third one stops the
+  // Four outcomes are kept apart on purpose, and only two of them stop the
   // window:
-  //   empty object      a missing or cleared proxy: reported as a slot state
-  //   unavailable value a legal read that cannot answer: reported as such
-  //   call exception    a real bridge failure: re-thrown, tick logs read-error
+  //   empty object         a missing or cleared proxy: reported as a slot state
+  //   unavailable value    a legal read that cannot answer: reported as such
+  //   call exception       a real bridge failure: located, re-thrown, stops
+  //   unusable identity    no parseable pointer: located, re-thrown, stops
   function readFailure(where, e) {
     const err = new Error(where + ": " + String(e));
     err.proto17Where = where;
+    return err;
+  }
+
+  function identityFailure(where, objectName) {
+    const err = new Error(where + ": no usable identity pointer for " + objectName);
+    err.proto17Where = where;
+    err.proto17Object = objectName;
+    err.proto17Identity = true;
     return err;
   }
 
@@ -1260,41 +1312,90 @@ const proto17 = (function () {
   }
 
   function readChildren(view, where) {
-    if (!view) throw readFailure(where || "subviews", "empty object");
+    const base = where || "subviews";
+    if (!view) throw readFailure(base, "empty object");
     chargeCall();
     let list = null;
     try {
       list = view.subviews();
     } catch (e) {
-      throw readFailure(where || "subviews", e);
+      throw readFailure(base, e);
     }
-    if (!list || typeof list.length !== "number") {
-      throw readFailure(where || "subviews", "unavailable");
+    if (!list) throw readFailure(base, "unavailable");
+    let n = -1;
+    try {
+      n = list.length; // a proxied length may throw, and that is not "empty"
+    } catch (e) {
+      throw readFailure(base + ".length", e);
     }
+    if (typeof n !== "number" || n < 0) throw readFailure(base + ".length", "unavailable");
     subviewsThisTick++;
     const out = [];
-    for (let i = 0; i < list.length; i++) out.push(list[i]);
+    for (let i = 0; i < n; i++) {
+      let child = null;
+      try {
+        child = list[i]; // indexed access is its own call site
+      } catch (e) {
+        throw readFailure(base + "[" + i + "]", e);
+      }
+      out.push(child);
+    }
     return out;
   }
 
   function frameOf(view, where) {
     if (!view) return null;
+    const base = where || "frame";
     chargeCall();
     let f = null;
     try {
       f = view.frame();
     } catch (e) {
-      throw readFailure(where || "frame", e);
+      throw readFailure(base, e);
     }
-    if (!f || typeof f.length !== "number" || f.length < 4) return null;
+    if (!f) return null; // unavailable: a legal non-answer
+    let n = -1;
+    try {
+      n = f.length;
+    } catch (e) {
+      throw readFailure(base + ".length", e);
+    }
+    if (typeof n !== "number" || n < 4) return null;
     const out = [];
-    for (let i = 0; i < 4; i++) out.push(Number(f[i]));
+    for (let i = 0; i < 4; i++) {
+      let raw = null;
+      try {
+        raw = f[i];
+      } catch (e) {
+        throw readFailure(base + "[" + i + "]", e);
+      }
+      let num = NaN;
+      try {
+        num = Number(raw); // a boxed value with a throwing valueOf lands here
+      } catch (e) {
+        throw readFailure("Number(" + base + "[" + i + "])", e);
+      }
+      if (!isFinite(num)) return null; // unavailable value, never an exception
+      out.push(num);
+    }
     return out;
   }
 
   function ptrIn(text) {
     const m = /0x[0-9a-fA-F]+/.exec(text || "");
     return m ? m[0].toLowerCase() : "";
+  }
+
+  // Identity is only ever claimed between two parsed pointers.
+  function requirePtr(text, where, objectName) {
+    const p = ptrIn(text);
+    if (!p || !PTR_RE.test(p)) throw identityFailure(where, objectName);
+    return p;
+  }
+
+  // Two empty or missing pointers are never the same object.
+  function samePtr(a, b) {
+    return !!a && !!b && a === b;
   }
 
   function classIn(text) {
@@ -1313,8 +1414,8 @@ const proto17 = (function () {
   }
 
   // contentVisibility is printed by the icon scroll view, one of the container's
-  // children. Which child prints it is resolved once per epoch, so a tick pays a
-  // single description read for it instead of a subviews() scan.
+  // children. Which child prints it is resolved on (re)resolution and cached,
+  // then revalidated every tick.
   function visibilityIn(text) {
     const re = /contentVisibility:\s*([A-Za-z]+)/g;
     const seen = [];
@@ -1334,7 +1435,7 @@ const proto17 = (function () {
     let icon = false;
     let dock = false;
     for (let i = 0; i < kids.length; i++) {
-      const name = classIn(textOf(kids[i], "String(candidateChild)"));
+      const name = classIn(textOf(kids[i], "String(candidateChild#" + i + ")"));
       if (name.indexOf("IconScrollView") >= 0 || name.indexOf("IconContent") >= 0) icon = true;
       if (name.indexOf("DockView") >= 0) dock = true;
     }
@@ -1369,7 +1470,7 @@ const proto17 = (function () {
       if (fIdx.indexOf(j) >= 0) role = "flake";
       else if (containerP && p === containerP) role = "container";
       const f = frameOf(siblings[j], "frame(sibling#" + j + ")");
-      records.push("  " + j + ":role=" + role + ",ptr=" + (p || "?")
+      records.push("  " + j + ":role=" + role + ",ptr=" + p
         + ",class=" + classIn(textOf(siblings[j], "String(sibling#" + j + ")"))
         + ",frame=" + (f ? f.join(",") : "unavailable"));
     }
@@ -1383,11 +1484,18 @@ const proto17 = (function () {
   function runSelfTest(first, siblings, ptrAt) {
     const p1 = parentOf(first, "superview(selftest#1)");
     const p2 = parentOf(first, "superview(selftest#2)");
-    const stable = !!(p1 && p2
-      && ptrIn(textOf(p1, "String(selftest#1)")) === ptrIn(textOf(p2, "String(selftest#2)")));
+    const ptr1 = p1
+      ? requirePtr(textOf(p1, "String(selftest#1)"), "String(selftest#1)", "selftest#1 parent")
+      : "";
+    const ptr2 = p2
+      ? requirePtr(textOf(p2, "String(selftest#2)"), "String(selftest#2)", "selftest#2 parent")
+      : "";
+    const stable = samePtr(ptr1, ptr2);
+    const selfPtr = requirePtr(textOf(first, "String(selftest#self)"),
+      "String(selftest#self)", "selftest#self");
     let roundTrip = -1;
     for (let j = 0; j < siblings.length; j++) {
-      if (ptrAt(j) === ptrIn(textOf(first, "String(selftest#self)"))) { roundTrip = j; break; }
+      if (samePtr(ptrAt(j), selfPtr)) { roundTrip = j; break; }
     }
     const ok = stable && roundTrip >= 0;
     const line = "IDENTITY_SELFTEST stableSuperview=" + (stable ? 1 : 0)
@@ -1446,7 +1554,8 @@ const proto17 = (function () {
       if (!p) { slots.push(i + ":detached"); continue; }
       slots.push(i + ":ok");
       liveFlakes.push(v);
-      livePtrs.push(ptrCached(v, "String(flake#" + i + ")"));
+      livePtrs.push(requirePtr(textCached(v, "String(flake#" + i + ")"),
+        "String(flake#" + i + ")", "flake#" + i));
       liveIds.push(i);
     }
 
@@ -1486,22 +1595,29 @@ const proto17 = (function () {
 
     const parent = parentOf(liveFlakes[0], "superview(flake#0)");
     const parentText = textCached(parent, "String(parent)");
-    const parentPtr = ptrIn(parentText);
+    const parentPtr = requirePtr(parentText, "String(parent)", "parent");
 
     // Identity contradiction: six objects, but they no longer share one parent.
     // This is a real error, not an event, so it stops the window.
     for (let i = 1; i < liveFlakes.length; i++) {
       const other = parentOf(liveFlakes[i], "superview(flake#" + i + ")");
-      // Same wrapper object is the cheap proof; a different wrapper still has to
-      // be proved by its pointer, because jinsb may hand out a fresh one.
-      const sameParent = other && (other === parent
-        || ptrCached(other, "String(parent#" + i + ")") === parentPtr);
+      let sameParent = false;
+      let otherPtr = "";
+      if (other && other === parent) {
+        // Same wrapper object is the cheap proof; a different wrapper still has
+        // to be proved by its pointer, because jinsb may hand out a fresh one.
+        sameParent = true;
+        otherPtr = parentPtr;
+      } else if (other) {
+        otherPtr = requirePtr(textCached(other, "String(parent#" + i + ")"),
+          "String(parent#" + i + ")", "parent#" + i);
+        sameParent = samePtr(otherPtr, parentPtr);
+      }
       if (!sameParent) {
         return {
           inconsistent: true,
           reason: "flakes-share-different-parents",
-          detail: "flake#" + i + " parent="
-            + (other ? ptrCached(other, "String(parent#" + i + ")") || "none" : "none")
+          detail: "flake#" + i + " parent=" + (otherPtr || "none")
             + " flake#0 parent=" + parentPtr
         };
       }
@@ -1510,14 +1626,15 @@ const proto17 = (function () {
     const siblings = readChildren(parent, "subviews(parent)");
 
     function ptrAt(j) {
-      return ptrCached(siblings[j], "String(sibling#" + j + ")");
+      const where = "String(sibling#" + j + ")";
+      return requirePtr(textCached(siblings[j], where), where, "sibling#" + j);
     }
 
     const fIdx = [];
     for (let i = 0; i < liveFlakes.length; i++) {
       let at = -1;
       for (let j = 0; j < siblings.length; j++) {
-        if (ptrAt(j) === livePtrs[i]) { at = j; break; }
+        if (samePtr(ptrAt(j), livePtrs[i])) { at = j; break; }
       }
       if (at < 0) {
         return {
@@ -1563,9 +1680,9 @@ const proto17 = (function () {
 
     // ---- container: cached, re-resolved on invalidation or ambiguity ----
     let containerOk = false;
-    if (containerView) {
+    if (containerPtr) {
       for (let j = 0; j < siblings.length; j++) {
-        if (ptrAt(j) === containerPtr) { containerOk = true; break; }
+        if (samePtr(ptrAt(j), containerPtr)) { containerOk = true; break; }
       }
     }
     const siblingKey = siblings.length + ":" + nonFlake.join(",");
@@ -1576,7 +1693,7 @@ const proto17 = (function () {
       let foundCount = 0;
       for (let j = 0; j < siblings.length; j++) {
         const p = ptrAt(j);
-        if (!p || livePtrs.indexOf(p) >= 0) continue;
+        if (livePtrs.indexOf(p) >= 0) continue;
         // Cheap pre-filter on the already cached description: only a plain view
         // is worth a child scan. A container of another class would simply be
         // reported as UNKNOWN, never as healthy.
@@ -1586,9 +1703,13 @@ const proto17 = (function () {
         found = siblings[j];
       }
       containerView = (foundCount === 1) ? found : null;
-      containerPtr = found ? ptrCached(found, "String(container)") : "";
+      containerPtr = found ? requirePtr(textCached(found, "String(container)"),
+        "String(container)", "container") : "";
+      // The visibility cache belongs to the old container, so it cannot survive.
       visKid = null;
       visResolved = false;
+      visAttempts = 0;
+      visGiveUpKey = "";
       unresolvedKey = (foundCount === 1) ? "" : siblingKey;
       if (foundCount > 1) {
         containerPtr = "";
@@ -1597,21 +1718,105 @@ const proto17 = (function () {
       }
     }
 
-    if (containerView && !visResolved) {
-      const kids = readChildren(containerView, "subviews(container)");
-      for (let i = 0; i < kids.length && i < 3; i++) {
-        if (visibilityIn(textOf(kids[i], "String(containerChild)")) !== "?") {
-          visKid = kids[i];
-          break;
+    // ---- visibility child: revalidated every tick ----------------------
+    // A cached pointer proves nothing by itself: the child must still belong to
+    // this container right now. The container's own pointer staying in the
+    // sibling list is not evidence about the container's internals.
+    let vis = "?";
+    let visState = "none";
+
+    if (containerView && containerPtr) {
+      if (visKid) {
+        let vp = null;
+        let vpPtr = "";
+        let checkError = null;
+        try {
+          vp = parentOf(visKid, "superview(visChild)");
+          if (vp && vp === containerView) {
+            vpPtr = containerPtr; // same wrapper: no extra description read
+          } else if (vp) {
+            vpPtr = requirePtr(textCached(vp, "String(visChild.parent)"),
+              "String(visChild.parent)", "visChild.parent");
+          }
+        } catch (e) {
+          checkError = e;
+        }
+        if (checkError) {
+          // Drop the cache before the failure reaches tick(): a stale child is
+          // never kept across a failed validation.
+          visKid = null;
+          visResolved = false;
+          visAttempts = 0;
+          throw checkError;
+        }
+        if (!samePtr(vpPtr, containerPtr)) {
+          records.push("VIS_CACHE_INVALID tick=" + tickCount
+            + " reason=" + (vp ? "superview-changed" : "detached")
+            + " container=" + containerPtr + " oldChild=" + (vpPtr || "none"));
+          visKid = null;
+          visResolved = false;
+          visAttempts = 0;
+          visState = "stale";
         }
       }
-      visResolved = true;
+
+      if (visResolved && visKid) {
+        vis = visibilityIn(textCached(visKid, "String(visChild)"));
+        visState = "ok";
+      } else {
+        const key = containerPtr + "|" + siblings.length;
+        if (visGiveUpKey === key) {
+          // Already known unnameable for this container shape: no scan, no
+          // silent reuse of an older value.
+          visState = "unknown";
+          visUnknownTicks++;
+        } else {
+          visAttempts++;
+          visRescans++;
+          const kids = readChildren(containerView, "subviews(container)");
+          let found = null;
+          let foundValue = "";
+          let matches = 0;
+          let disagree = false;
+          for (let i = 0; i < kids.length && i < 3; i++) {
+            const value = visibilityIn(textOf(kids[i], "String(containerChild#" + i + ")"));
+            if (value === "?") continue;
+            matches++;
+            if (!found) { found = kids[i]; foundValue = value; }
+            else if (value !== foundValue) { disagree = true; } // no verdict on a split
+          }
+          if (found && !disagree) {
+            visKid = found;
+            vis = foundValue;
+            visResolved = true;
+            visAttempts = 0;
+            visGiveUpKey = "";
+            visState = "ok";
+            records.push("VIS_RESOLVED tick=" + tickCount + " value=" + foundValue
+              + " matches=" + matches + " kids=" + kids.length);
+          } else {
+            visKid = null;
+            visResolved = false;
+            visState = "unknown";
+            visUnknownTicks++;
+            records.push("VIS_UNRESOLVED tick=" + tickCount + " matches=" + matches
+              + " kids=" + kids.length + " attempt=" + visAttempts + "/" + VIS_RESOLVE_MAX);
+            if (visAttempts >= VIS_RESOLVE_MAX) {
+              visGiveUpKey = key;
+              records.push("VIS_UNKNOWN tick=" + tickCount + " attempts=" + visAttempts
+                + "; no child of the container reports contentVisibility."
+                + " vis stays unknown until the container is re-resolved or the"
+                + " context changes");
+            }
+          }
+        }
+      }
     }
 
     let cIndex = -1;
     if (containerPtr) {
       for (let j = 0; j < siblings.length; j++) {
-        if (ptrAt(j) === containerPtr) { cIndex = j; break; }
+        if (samePtr(ptrAt(j), containerPtr)) { cIndex = j; break; }
       }
     }
 
@@ -1629,7 +1834,6 @@ const proto17 = (function () {
 
     const folder = folderIn(parentText);
     const page = pageIn(parentText);
-    const vis = visKid ? visibilityIn(textCached(visKid, "String(visChild)")) : "?";
 
     // ---- transition classification (observation only) -----------------
     let transition = "none";
@@ -1663,6 +1867,10 @@ const proto17 = (function () {
       haveEpoch = true;
       silentTicks = SILENCE_TICKS;
       violationStreak = 0;
+      // A new context may carry a different container tree, so the negative
+      // visibility verdict is re-armed here. It stays bounded: at most
+      // VIS_RESOLVE_MAX scans per re-arm, and re-arms need a real transition.
+      if (visGiveUpKey) { visGiveUpKey = ""; visAttempts = 0; }
       records.push("EPOCH#" + epochs + " transition=" + transition
         + " parent=" + parentPtr + " folder=" + folder
         + " baselineOrder=" + order);
@@ -1726,7 +1934,7 @@ const proto17 = (function () {
       + " unknownTicks=" + unknownTicks);
     lines.push("  parent=" + parentPtr + " class=" + classIn(parentText)
       + " folder=" + folder + " page=" + page + " vis=" + vis
-      + " siblings=" + siblings.length);
+      + " visState=" + visState + " siblings=" + siblings.length);
     lines.push("  container=" + (containerPtr || "?") + " cIndex=" + cIndex
       + " flakes=" + liveFlakes.length + "/" + FLAKE_COUNT
       + " idx=[" + fIdx.join(",") + "] order=" + order
@@ -1769,6 +1977,14 @@ const proto17 = (function () {
     if (callsThisTick > peakCalls) peakCalls = callsThisTick;
 
     if (thrown) {
+      if (thrown.proto17Identity) {
+        note17("FAILED identity-unavailable tick=" + tickCount + " gen=" + generation
+          + " where=" + (thrown.proto17Where || "?")
+          + " object=" + (thrown.proto17Object || "?")
+          + " detail=" + String(thrown));
+        stop("identity-unavailable");
+        return;
+      }
       if (thrown.proto17Budget) {
         note17("FAILED read-budget-exceeded tick=" + tickCount + " gen=" + generation
           + " calls=" + callsThisTick + " desc=" + descThisTick
@@ -1854,6 +2070,10 @@ const proto17 = (function () {
     containerView = null;
     visKid = null;
     visResolved = false;
+    visAttempts = 0;
+    visGiveUpKey = "";
+    visRescans = 0;
+    visUnknownTicks = 0;
     unresolvedKey = "";
     callsThisTick = 0;
     descThisTick = 0;
@@ -1909,6 +2129,7 @@ const proto17 = (function () {
       + " ticks=" + tickCount + " totalViolations=" + totalViolations
       + " streak=" + violationStreak + " epochs=" + epochs
       + " unknownTotal=" + unknownTotal + " partial=" + partialCount
+      + " visRescans=" + visRescans + " visUnknownTicks=" + visUnknownTicks
       + " keptHandles=" + cancelHandles.length
       + " window=" + MAX_TICKS
       + " callsTotal=" + callsTotal + " descTotal=" + descTotal
