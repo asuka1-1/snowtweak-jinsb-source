@@ -1,24 +1,31 @@
-# SnowTweak — Keyframe Prototype 0.1.0-proto.13
+# SnowTweak — Recovery Build 0.1.0-proto.15
 
-This is an isolated diagnostic/fix branch based on proto.12. It does not modify the default branch or the previously validated proto.10 baseline.
+This branch restores the exact JavaScript snowfall payload from the device-verified proto.13 package. The script body is copied byte-for-byte; no host-selection, sibling-order, six-flake, keyframe, tint, alpha, lifecycle, or watcher behavior is changed.
 
-## What changed from proto.12
+## What changed
 
-The proto.12 pre-insertion ordering check contained a contradiction: it chose the minimum protected-child index as `insertIndex`, then rejected any protected child whose index was less than or equal to that same minimum. At least one protected child must equal the minimum, so every otherwise-eligible host was rejected.
+- Versioned as 0.1.0-proto.15.
+- The embedded Jinsb script is identical to proto.13.
+- Added `tools/validate-jinsb-package.mjs` to parse-check the embedded JavaScript and verify that the package manifest, repository index, and source metadata agree before publishing.
 
-proto.13 corrects that check. A protected child is valid when its current index is at or after the insertion point; the check still rejects a missing child or one before the insertion point. Multiple logical icon lists and the Dock may legitimately resolve to the same direct wrapper child under `SBRootFolderView`, so duplicate wrapper targets are allowed.
+## Pre-publish validation
 
-The diagnostic rejection line now includes `targetPaths` so the resolved wrapper ancestry and child indices can be audited. The post-insertion check remains strict: every protected child must still be present and strictly above each inserted flake in UIKit sibling order.
+Run from the repository root:
 
-## Preserved behavior
+```sh
+node tools/validate-jinsb-package.mjs \
+  packages/com.snowtweak.jinsb.keyframe-proto-0.1.0-proto.15.json \
+  repo.json \
+  source/tweaks/SnowTweak/package.json
+```
 
-- Six white, non-interactive snowflake UIImageViews.
-- Same proto.10/proto.12 keyframe values, x/y start distribution, small drift, durations, size, tint, and alpha.
-- Same visible, key-window `SBRootFolderView` host gate.
-- All icon lists must resolve; if a Dock view exists, it must resolve.
-- No CAEmitterLayer, JS per-frame loop, custom Objective-C subclass, or dylib.
-- Cleanup and Jinsb lifecycle behavior retained.
+The validator uses Node's `vm.Script` parser. It catches syntax errors before Jinsb receives the script, and checks version and exact script equality between the package manifest and repository index.
 
 ## Validation status
 
-Static source/package/index consistency is checked after publishing. This branch has not yet been verified on a physical device. Install only this branch's proto.13 package for the next test; do not run multiple packages with the same tweak ID simultaneously.
+- Embedded script: copied exactly from proto.13.
+- JavaScript syntax: checked against the JavaScript parser during preparation.
+- Manifest/index/source metadata consistency: checked after publishing.
+- Physical-device verification: **not yet performed**. The previous proto.13 build remains the known-good rollback point.
+
+No Liquid Glass changes are included in this recovery build.
