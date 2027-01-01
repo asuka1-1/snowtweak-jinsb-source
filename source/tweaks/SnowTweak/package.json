@@ -1,8 +1,8 @@
 {
   "id": "com.snowtweak.jinsb.keyframe-proto",
   "name": "SnowTweak Keyframe Prototype",
-  "version": "0.1.0-proto.10",
+  "version": "0.1.0-proto.11",
   "author": "SnowTweak Reborn",
   "section": "Appearance",
-  "description": "Six white UIImageView snowflakes with independent looping CAKeyframeAnimations on the validated Home Screen host. Experimental and not device-verified."
+  "description": "Six white looping flakes on the validated Home Screen host, with read-only Dock platter, folder, window, and ancestor hierarchy diagnostics. No placement or animation changes."
 }
