@@ -1,4 +1,4 @@
-# SnowTweak — Keyframe Prototype 0.1.0-proto.7
+# SnowTweak — Keyframe Prototype 0.1.0-proto.8
 
 This is an isolated proof-of-concept branch. It does not replace or modify the existing alpha branches or the default branch.
 
@@ -19,9 +19,9 @@ This is an isolated proof-of-concept branch. It does not replace or modify the e
 
 The 10-second animation now schedules a one-shot `after(10.2, ...)` cleanup. The callback checks that the tweak is still enabled and that the captured view is still the current flake before removing its animations and view, preventing an old timer from removing a replacement after a host/bounds refresh. Jinsb's `whenGone(...)` is retained only as SpringBoard state restoration when Jinsb exits; it is not used as an animation-completion callback. The one-shot timer runs through Jinsb's private tweak queue and its Objective-C proxy calls are bridged to SpringBoard's execution path. This is source-verified, not device-verified.
 
-## Bounded host watcher diagnostics (proto.7)
+## Bounded host watcher diagnostics (proto.8)
 
-proto.6 already retried host selection every two seconds, but its diagnostic flags suppressed subsequent candidate inventories. proto.7 keeps the same eligibility gates and 2-second interval, records each sample's current candidate/window state, and stops after at most 20 samples (40 seconds) if no eligible host is found. It also stops the watcher immediately after a flake is attached. No key-window, visibility, bounds, or icon/dock gate is relaxed, and no fallback host is introduced. This revision is intended to distinguish a timer that is not firing from a Home Screen window that remains non-key; it is not a fix for either condition by itself.
+proto.6 already retried host selection every two seconds, but its diagnostic flags suppressed subsequent candidate inventories. proto.8 keeps the same eligibility gates and 2-second interval, records each sample's current candidate/window state, and stops after at most 20 samples (40 seconds) if no eligible host is found. It also stops the watcher immediately after a flake is attached. No key-window, visibility, bounds, or icon/dock gate is relaxed, and no fallback host is introduced. This revision is intended to distinguish a timer that is not firing from a Home Screen window that remains non-key; it is not a fix for either condition by itself.
 
 ## What it deliberately does not test
 
@@ -58,3 +58,8 @@ The diagnostic now includes the immediate child order of up to five ancestors ab
 ## proto.5 candidate-gate diagnostics
 
 This revision adds a per-candidate diagnostic record for `SBRootFolderView`: root hidden state and alpha, bounds, owning window description, window hidden/key status, and (when the existing eligibility gates pass) icon-list count, dock presence, and subview count. Getter failures are reported with the getter name. The existing visibility, key-window, bounds, icon/dock matching, insertion, and animation behavior is intentionally unchanged. No fallback host is introduced. The purpose is to identify exactly why the candidate found in proto.4 was rejected before changing any placement logic.
+
+
+## Ancestor-aware icon and dock insertion (proto.8)
+
+真机 proto.7 证明 bounded watcher 每两秒正常采样，但在五次 `windowKey=true` 的候选中，`iconLists=4`、`dock=true`、`subviews=5` 同时成立，旧逻辑仍因只比较逻辑目标与 root 的直接 subviews 而全部拒绝。proto.8 不改变可见窗口/key-window 门槛，也不引入 fallback；它会对每个 `iconListViews` 和 `dockView` 沿 `superview()` 向上最多 12 层，解析出它们位于 `SBRootFolderView` 下的直接子视图，再用该直接子视图计算插入位置。日志会逐项输出目标祖先链和对应 direct-child index。只有至少一个 icon-list 目标以及存在时的 dock 都能解析到 root 的直接子视图，才允许创建雪花；否则以 `protected-host-ancestor-unresolved` 明确拒绝。此版本是针对 proto.7 日志的最小宿主层级修正，仍需真机验证。
