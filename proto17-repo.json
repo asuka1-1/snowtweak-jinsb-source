@@ -1,0 +1,36 @@
+{
+ "name": "SnowTweak Lab",
+ "description": "Experimental native Core Animation snowfall for Jinsb.",
+ "packages": [
+  {
+   "id": "com.snowtweak.jinsb.keyframe-proto",
+   "name": "SnowTweak Keyframe Prototype",
+   "version": "0.1.0-proto.15",
+   "author": "SnowTweak Reborn",
+   "section": "Appearance",
+   "description": "Six white looping flakes; exact proto.13 snowfall payload, unchanged host gate, insertion order and keyframes.",
+   "file": "packages/com.snowtweak.jinsb.keyframe-proto-0.1.0-proto.15.json",
+   "sha256": "4bc66f85b41583ecf0238dd82986076bc8149ceb42645d172871e6c99ac30570"
+  },
+  {
+   "id": "com.snowtweak.jinsb.keyframe-proto",
+   "name": "SnowTweak Keyframe Prototype",
+   "version": "0.1.0-proto.16",
+   "author": "SnowTweak Reborn",
+   "section": "Appearance",
+   "description": "Six white looping flakes; exact proto.13 snowfall payload, unchanged host gate, insertion order and keyframes. Adds the read-only Probe 2 sibling-order sampler (v6 sample-error semantics); no hooks, no view or animation changes.",
+   "file": "packages/com.snowtweak.jinsb.keyframe-proto-0.1.0-proto.16.json",
+   "sha256": "c33dba91e56c5c4bf15226cc2c88da52c7b3c79f3f261d52a150e8e835d48a6d"
+  },
+  {
+   "id": "com.snowtweak.jinsb.keyframe-proto",
+   "name": "SnowTweak Keyframe Prototype",
+   "version": "0.1.0-proto.17",
+   "author": "SnowTweak Reborn",
+   "section": "Appearance",
+   "description": "Adds the proto.17 P0 read-only sibling-order observer (90-tick window, transition silence, a sample only when all six flakes are attached to one parent, explicit UNKNOWN when the container cannot be named, fail-stop on read error, incomplete flake set or identity contradiction, 128-call read budget); no hooks, no view or animation changes. v4 adds a child-list ceiling (finite integer length, 256-child cap, per-index call charge), a container structure guard (whole member list, not just the cached child) and retries bounded by a per-era attempt cap. v5 replaces that single counter, which charged only the visibility path, with three named per-kind window ledgers charged inside readChildren() itself: candidate sibling probes 12, container structure re-checks one per tick (90), visibility-child resolution 12; the parent sibling list is a fourth ledger at exactly one per tick. A spent ledger refuses the read and degrades the verdict to UNKNOWN (a spent candidate ledger claims no container for that sibling set, so the tick reads as UNKNOWN rather than healthy; a spent shape or vis ledger reports visState=unknown); the stop line reports all four counters against their caps, each tick line the three child-list ledgers. v6 closes the hole v5 left in its own accounting: the scan kind is a closed set (parent/candidate/shape/vis) looked up by own property, so a missing, empty, null, undefined or misspelt kind is refused before any ledger is touched and before the view is read; the failure is reported as FAILED scan-kind and stops the window through its own reason, distinct from scan-overrun. v7 orders the scan path explicitly: the kind is validated first, then the object is checked, then the ledger is charged, and only then is the child list read -- so a null view with a bad kind reports scan-kind, and a null view never spends a scan slot.",
+   "file": "packages/com.snowtweak.jinsb.keyframe-proto-0.1.0-proto.17.json",
+   "sha256": "7828919320027b395d34e553982aa79bce0c544ccaa3cd9ecd30e3830547736d"
+  }
+ ]
+}
