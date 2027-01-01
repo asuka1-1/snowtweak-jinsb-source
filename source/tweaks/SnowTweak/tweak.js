@@ -39,92 +39,107 @@ function findSpringBoardWindow() {
 }
 
 function removeFlake() {
-  if (!flakeLayer) return;
+  const layer = flakeLayer;
+  if (!layer) return;
+
+  // Keep the reference until detachment succeeds, so a later watcher/stop
+  // can retry cleanup if a remote call temporarily fails.
+  try { layer.removeAllAnimations(); }
+  catch (error) { note("remove animations safely: " + String(error)); }
+
   try {
-    flakeLayer.removeAllAnimations();
-    flakeLayer.removeFromSuperlayer();
+    layer.removeFromSuperlayer();
+    flakeLayer = null;
   } catch (error) {
-    note("remove flake safely: " + String(error));
+    note("detach flake safely; will retry: " + String(error));
   }
-  flakeLayer = null;
 }
 
 function makeFlake(hostLayer, hostBounds) {
-  const image = cls("UIImage").systemImageNamed_("snowflake");
-  if (!image) {
-    note("SF Symbol snowflake unavailable; no layer attached");
+  let layer = null;
+  try {
+    const image = cls("UIImage").systemImageNamed_("snowflake");
+    if (!image) {
+      note("SF Symbol snowflake unavailable; no layer attached");
+      return false;
+    }
+
+    const tinted = image.imageWithTintColor_(cls("UIColor").whiteColor());
+    const cgImage = tinted ? tinted.CGImage() : null;
+    if (!cgImage) {
+      note("could not obtain CGImage; no layer attached");
+      return false;
+    }
+
+    const left = Number(hostBounds[0]) || 0;
+    const top = Number(hostBounds[1]) || 0;
+    const width = Number(hostBounds[2]);
+    const height = Number(hostBounds[3]);
+    if (!(width > 0) || !(height > 0)) return false;
+
+    // One controlled path in the host layer's own coordinate space:
+    // top centre -> mid-screen with a tiny horizontal drift -> bottom.
+    const x0 = left + width * 0.50;
+    const x1 = x0 + 10;
+    const y0 = top - FLAKE_SIZE;
+    const y1 = top + height * 0.50;
+    const y2 = top + height + FLAKE_SIZE;
+
+    layer = cls("CALayer").layer();
+    if (!layer) {
+      note("CALayer unavailable");
+      return false;
+    }
+
+    // Track the layer immediately. Any later bridge exception can now be
+    // cleaned up by this function, the watcher, or the switch-off path.
+    flakeLayer = layer;
+    layer.setName_(FLAKE_NAME);
+    layer.setContents_(cgImage);
+    layer.setContentsScale_(Number(device.scale) || 3);
+    layer.setContentsGravity_("resizeAspect");
+    layer.setBounds_([0, 0, FLAKE_SIZE, FLAKE_SIZE]);
+    layer.setPosition_([x0, y0]);
+    layer.setOpacity_(0.92);
+    layer.setZPosition_(10000);
+    layer.setMasksToBounds_(false);
+    hostLayer.addSublayer_(layer);
+
+    // Jinsb converts numeric arrays to CGPoint structs. NSValue packages
+    // those points for CAKeyframeAnimation's NSArray-valued "values".
+    const point = cls("NSValue").valueWithCGPoint_;
+    const animation = cls("CAKeyframeAnimation").animationWithKeyPath_("position");
+    if (!point || !animation) {
+      note("CGPoint NSValue or CAKeyframeAnimation unavailable");
+      removeFlake();
+      return false;
+    }
+
+    animation.setValues_([
+      point([x0, y0]),
+      point([x1, y1]),
+      point([x1, y2])
+    ]);
+    animation.setKeyTimes_([0, 0.5, 1]);
+    animation.setCalculationMode_("linear");
+    animation.setDuration_(10.0);
+    animation.setRepeatCount_(0.0);
+    animation.setRemovedOnCompletion_(false);
+    animation.setFillMode_("forwards");
+    layer.addAnimation_forKey_(animation, "snow-fall-once");
+
+    // If Jinsb exits unexpectedly, SpringBoard hides this test layer.
+    whenGone(layer, "setHidden:", 1);
+
+    note("one flake attached; hostBounds=" + String(hostBounds)
+      + " path=(" + x0 + "," + y0 + ")->(" + x1 + "," + y1
+      + ")->(" + x1 + "," + y2 + ") duration=10s");
+    return true;
+  } catch (error) {
+    note("flake creation failed; cleaning up: " + String(error));
+    if (layer) removeFlake();
     return false;
   }
-
-  const tinted = image.imageWithTintColor_(cls("UIColor").whiteColor());
-  const cgImage = tinted ? tinted.CGImage() : null;
-  if (!cgImage) {
-    note("could not obtain CGImage; no layer attached");
-    return false;
-  }
-
-  const left = Number(hostBounds[0]) || 0;
-  const top = Number(hostBounds[1]) || 0;
-  const width = Number(hostBounds[2]);
-  const height = Number(hostBounds[3]);
-  if (!(width > 0) || !(height > 0)) return false;
-
-  // One controlled path in the host layer's own coordinate space:
-  // top centre -> mid-screen with a tiny horizontal drift -> bottom.
-  const x0 = left + width * 0.50;
-  const x1 = x0 + 10;
-  const y0 = top - FLAKE_SIZE;
-  const y1 = top + height * 0.50;
-  const y2 = top + height + FLAKE_SIZE;
-
-  const layer = cls("CALayer").layer();
-  if (!layer) {
-    note("CALayer unavailable");
-    return false;
-  }
-
-  layer.setName_(FLAKE_NAME);
-  layer.setContents_(cgImage);
-  layer.setContentsScale_(Number(device.scale) || 3);
-  layer.setContentsGravity_("resizeAspect");
-  layer.setBounds_([0, 0, FLAKE_SIZE, FLAKE_SIZE]);
-  layer.setPosition_([x0, y0]);
-  layer.setOpacity_(0.92);
-  layer.setZPosition_(10000);
-  layer.setMasksToBounds_(false);
-  hostLayer.addSublayer_(layer);
-
-  // Jinsb's bridge converts JS numeric arrays to Objective-C structs.
-  // NSValue.valueWithCGPoint: packages those points for CAKeyframeAnimation.
-  const point = cls("NSValue").valueWithCGPoint_;
-  const animation = cls("CAKeyframeAnimation").animationWithKeyPath_("position");
-  if (!point || !animation) {
-    layer.removeFromSuperlayer();
-    note("CGPoint NSValue or CAKeyframeAnimation unavailable");
-    return false;
-  }
-
-  animation.setValues_([
-    point([x0, y0]),
-    point([x1, y1]),
-    point([x1, y2])
-  ]);
-  animation.setKeyTimes_([0, 0.5, 1]);
-  animation.setCalculationMode_("linear");
-  animation.setDuration_(10.0);
-  animation.setRepeatCount_(0.0);
-  animation.setRemovedOnCompletion_(false);
-  animation.setFillMode_("forwards");
-  layer.addAnimation_forKey_(animation, "snow-fall-once");
-
-  flakeLayer = layer;
-  // If Jinsb exits unexpectedly, SpringBoard hides this test layer.
-  whenGone(flakeLayer, "setHidden:", 1);
-
-  note("one flake attached; hostBounds=" + String(hostBounds)
-    + " path=(" + x0 + "," + y0 + ")->(" + x1 + "," + y1
-    + ")->(" + x1 + "," + y2 + ") duration=10s");
-  return true;
 }
 
 function attachOrRefresh(reason) {
