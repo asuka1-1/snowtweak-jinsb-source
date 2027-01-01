@@ -3,7 +3,7 @@
   "description": "Isolated one-flake CAKeyframeAnimation proof of concept for Jinsb.",
   "packages": [
     {
-      "id": "com.snowtweak.jinsb.snow",
+      "id": "com.snowtweak.jinsb.keyframe-proto",
       "name": "SnowTweak Keyframe Prototype",
       "version": "0.1.0-proto.5",
       "author": "SnowTweak Reborn",
