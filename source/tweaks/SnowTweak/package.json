@@ -1,8 +1,8 @@
 {
   "id": "com.snowtweak.jinsb.keyframe-proto",
   "name": "SnowTweak Keyframe Prototype",
-  "version": "0.1.0-proto.12",
+  "version": "0.1.0-proto.13",
   "author": "SnowTweak Reborn",
   "section": "Appearance",
-  "description": "Six white looping flakes with strict all-icon-list and Dock host resolution plus post-insert sibling-order verification."
+  "description": "Six white looping flakes; allows shared direct-child wrappers at the earliest protected insertion index and retains post-insert sibling-order verification."
 }
