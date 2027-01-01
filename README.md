@@ -11,7 +11,7 @@ This is an isolated proof-of-concept branch. It does not replace or modify the e
 - One `CAKeyframeAnimation` animating the layer's `position`.
 - Three explicit points in the selected SpringBoard host layer's coordinate space: above the top edge, mid-screen, and below the bottom edge.
 - A single 10-second downward pass with a deliberately small horizontal drift.
-- Host selection requires an active key window with a root view controller; there is no lowest-level fallback.
+- Host selection requires a visible `SBRootFolderView` in a visible key window that is currently key; there is no fallback host.
 - One-time candidate inventory logs visibility, key-window status, root-controller presence, level, and bounds.
 - Cleanup on switch-off and a 2-second window/bounds watcher.
 
