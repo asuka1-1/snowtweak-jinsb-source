@@ -122,6 +122,31 @@ The same audit also confirms that `makeFlakes()`, `attachOrRefresh()`,
 unchanged, and that `startPrototype()` / `stopPrototype()` differ only by the
 appended call sites.
 
+## History — proto.17 P0 revision 5
+
+v5 fixes the accounting, not the observation. v4 had one 12-scan counter and called
+it the window's container-scan bound, but only the visibility-resolution path drew
+from it: the candidate probe in `looksLikeContainer()` and the per-tick structure
+re-check read the container's children off the books. A 90-tick window with a
+resolved value therefore performed up to 89 uncharged container reads while the
+counter still said 1.
+
+Reading a container's children is now three named acts, each with its own absolute
+window ledger: a **candidate** probe (12), a **shape** re-check (one per tick, so 90)
+and a **visibility** resolution (12). The parent's own sibling list is a fourth,
+separate ledger at exactly one per tick. `readChildren(view, where, kind)` charges
+the ledger before the bridge call, so a read without a kind is impossible; the call
+sites gate on the ledger first, and a spent ledger refuses the read and reports the
+verdict as UNKNOWN instead of scanning anyway. Every tick line prints
+`scans=candN/12,shapeN/90,visN/12` and `stop()` prints all four counters with their
+caps plus `candExhausted` / `shapeExhausted` / `visExhausted`.
+
+`CANDIDATE_SCAN_BUDGET_EXHAUSTED` blocks a partial probe set from being read as a
+container; `SHAPE_SCAN_BUDGET_EXHAUSTED` stops the guard and forces UNKNOWN;
+`VIS_SCAN_BUDGET_EXHAUSTED` replaces the old `SCAN_BUDGET_EXHAUSTED`. The 128-read
+per-tick budget, the 256-child list cap and the read-only promise are unchanged, and
+`SCAN_TOTAL_MAX` no longer exists.
+
 ## History — proto.17 P0 revision 4
 
 v4 closed the three gaps the v3 review named, without touching the probe, the
@@ -133,7 +158,9 @@ cached visibility child is now guarded by the container's whole member list
 (`SHAPE_BREAK` on a gained, lost or reordered member), so a child that is still
 attached is never mistaken for an unchanged structure. Retries are bound to one
 structure era (at most 3 scans) and to an absolute ledger (at most 12 scans per
-window) that no invalidation, re-resolution or transition refills.
+window) that no invalidation, re-resolution or transition refills. *(Revision 5
+corrects this description: the v4 counter only covered the visibility path, so it
+was not a bound on all container scans. See the revision 5 section.)*
 
 ## History — proto.16 diagnostic build
 

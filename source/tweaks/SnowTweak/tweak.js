@@ -1194,10 +1194,19 @@ const probe2 = (function () {
 //
 //   retries    Retries are bound to one structure era (container pointer plus a
 //              structure sequence that only a real (re)capture advances): at most
-//              VIS_RESOLVE_MAX per era, and at most SCAN_TOTAL_MAX scans per
-//              window, drawn from a ledger that no invalidation, re-resolution or
-//              transition ever refills. Churn can therefore change which era is
-//              retried, but never how many scans the window pays for.
+//              VIS_RESOLVE_MAX per era. Churn can change which era is retried,
+//              but never how many scans the window pays for.
+//
+//   budgets    Reading a container's subviews is three different acts, and each
+//              has its own absolute window ledger: probing a sibling to decide
+//              whether it is the container, re-checking the container's member
+//              list against the baseline, and reading the container's children to
+//              find the visibility child. readChildren() takes the kind and
+//              charges that ledger before the bridge call, so no container
+//              child-list read can happen off the books; an empty ledger degrades
+//              the verdict to UNKNOWN instead of reading anyway. The parent's own
+//              sibling list is a fourth, separate read: exactly one per tick, so
+//              MAX_TICKS bounds it by construction.
 const proto17 = (function () {
   let active = false;
   let cancelHandles = [];
@@ -1220,10 +1229,14 @@ const proto17 = (function () {
   // tick never silently reads a prefix and calls it the whole set.
   const MAX_CHILDREN = 256;
 
-  // Absolute ledger for container child scans across the whole window. Every scan
-  // draws from it; nothing ever pays back into it -- not an invalidation, not a
-  // re-resolution, not a transition -- so churn cannot buy extra scans.
-  const SCAN_TOTAL_MAX = 12;
+  // Container child-list scans are three different acts, so each has its own
+  // absolute window ledger. A single "12 scans" number cannot cover all three at
+  // once -- it charged only the visibility resolution and left candidate probes
+  // and structure re-checks unbudgeted. Nothing ever pays back into a ledger
+  // within a window: not an invalidation, not a re-resolution, not a transition.
+  const SCAN_CANDIDATE_MAX = 12;   // sibling probes deciding "is this the container"
+  const SCAN_SHAPE_MAX = MAX_TICKS; // member-list re-checks: at most one per tick
+  const SCAN_VIS_MAX = 12;         // child reads locating the visibility child
 
   // A container whose visibility child cannot be named is retried at most this
   // many times; after that the negative verdict is cached per container shape so
@@ -1276,7 +1289,6 @@ const proto17 = (function () {
   // strength of an old pointer.
   let visKid = null;
   let visResolved = false;
-  let visRescans = 0;
   let visUnknownTicks = 0;
   let unresolvedKey = "";
 
@@ -1285,8 +1297,14 @@ const proto17 = (function () {
   // attempts cannot be reset by merely failing again.
   let structureSeq = 0;
   let visEraAttempts = 0;
-  let visScanTotal = 0;
   let visGiveUpEra = "";
+
+  // One ledger per scan kind. readChildren() charges it before the bridge call;
+  // the call sites gate on it first, so an exhausted ledger turns into UNKNOWN
+  // rather than an extra read.
+  const scanLedger = { parent: 0, candidate: 0, shape: 0, vis: 0 };
+  let candExhausted = false;
+  let shapeExhausted = false;
   let visExhausted = false;
 
   // Structure baseline: the container's own member list at the moment the
@@ -1295,7 +1313,6 @@ const proto17 = (function () {
   let shapePtrs = [];
   let shapeIndex = -1;
   let shapeCaptured = false;
-  let shapeChecks = 0;
   let shapeBreaks = 0;
 
   function note17(message) {
@@ -1372,9 +1389,34 @@ const proto17 = (function () {
     return "ok";
   }
 
-  function readChildren(view, where) {
+  function scanCapFor(scanKind) {
+    if (scanKind === "candidate") return SCAN_CANDIDATE_MAX;
+    if (scanKind === "shape") return SCAN_SHAPE_MAX;
+    if (scanKind === "vis") return SCAN_VIS_MAX;
+    return MAX_TICKS; // parent: one per tick
+  }
+
+  // Every container child-list read declares its kind and is charged before the
+  // bridge call. Call sites gate on the ledger first, so reaching the cap here is
+  // a code defect rather than a device condition: it is reported and stops the
+  // window instead of reading past a declared budget.
+  function chargeScan(scanKind, base) {
+    if (!scanKind) return;
+    const cap = scanCapFor(scanKind);
+    if (scanLedger[scanKind] >= cap) {
+      const err = new Error(base + ": scan-overrun kind=" + scanKind
+        + " scans=" + scanLedger[scanKind] + " cap=" + cap);
+      err.proto17Where = base;
+      err.proto17Scan = true;
+      throw err;
+    }
+    scanLedger[scanKind]++;
+  }
+
+  function readChildren(view, where, scanKind) {
     const base = where || "subviews";
     if (!view) throw readFailure(base, "empty object");
+    chargeScan(scanKind, base);
     chargeCall();
     let list = null;
     try {
@@ -1390,9 +1432,9 @@ const proto17 = (function () {
     } catch (e) {
       throw readFailure(base + ".length", e);
     }
-    const kind = lengthKind(n);
-    if (kind !== "ok") {
-      throw readFailure(base + ".length", kind + " length=" + String(n));
+    const lenKind = lengthKind(n);
+    if (lenKind !== "ok") {
+      throw readFailure(base + ".length", lenKind + " length=" + String(n));
     }
     if (n > MAX_CHILDREN) {
       // Refused, not truncated: a prefix of a list is not the list, so no
@@ -1522,7 +1564,7 @@ const proto17 = (function () {
   // and the dock view. Identified by the class names of its children, never by
   // index, because the defect under study is exactly that its index moves.
   function looksLikeContainer(view) {
-    const kids = readChildren(view, "subviews(candidate)");
+    const kids = readChildren(view, "subviews(candidate)", "candidate");
     let icon = false;
     let dock = false;
     for (let i = 0; i < kids.length; i++) {
@@ -1749,7 +1791,7 @@ const proto17 = (function () {
       }
     }
 
-    const siblings = readChildren(parent, "subviews(parent)");
+    const siblings = readChildren(parent, "subviews(parent)", "parent");
 
     function ptrAt(j) {
       const where = "String(sibling#" + j + ")";
@@ -1817,6 +1859,7 @@ const proto17 = (function () {
     } else if (unresolvedKey !== siblingKey) {
       let found = null;
       let foundCount = 0;
+      let candBlocked = false;
       for (let j = 0; j < siblings.length; j++) {
         const p = ptrAt(j);
         if (livePtrs.indexOf(p) >= 0) continue;
@@ -1824,22 +1867,39 @@ const proto17 = (function () {
         // is worth a child scan. A container of another class would simply be
         // reported as UNKNOWN, never as healthy.
         if (classIn(textCached(siblings[j], "String(candidate)")) !== "UIView") continue;
+        // A candidate probe reads that sibling's children, so it draws from its
+        // own ledger. Once spent, no sibling is probed and no container is
+        // claimed: half a probe is not a verdict.
+        if (scanLedger.candidate >= SCAN_CANDIDATE_MAX) { candBlocked = true; break; }
         if (!looksLikeContainer(siblings[j])) continue;
         foundCount++;
         found = siblings[j];
       }
-      containerView = (foundCount === 1) ? found : null;
-      containerPtr = found ? requirePtr(textCached(found, "String(container)"),
-        "String(container)", "container") : "";
-      // The visibility cache and its structure baseline belong to the old
-      // container, so neither can survive. A new container is a new era.
-      dropShape("container-changed");
-      unresolvedKey = (foundCount === 1) ? "" : siblingKey;
-      if (foundCount > 1) {
+      if (candBlocked) {
+        containerView = null;
         containerPtr = "";
-        dropShape("container-ambiguous");
-        records.push("CONTAINER_AMBIGUOUS candidates=" + foundCount
-          + "; belowC is reported as unknown, verdict cached for this sibling set");
+        dropShape(true);
+        unresolvedKey = siblingKey;
+        if (!candExhausted) {
+          candExhausted = true;
+          records.push("CANDIDATE_SCAN_BUDGET_EXHAUSTED tick=" + tickCount
+            + " probes=" + scanLedger.candidate + "/" + SCAN_CANDIDATE_MAX
+            + "; no container is claimed for this sibling set");
+        }
+      } else {
+        containerView = (foundCount === 1) ? found : null;
+        containerPtr = found ? requirePtr(textCached(found, "String(container)"),
+          "String(container)", "container") : "";
+        // The visibility cache and its structure baseline belong to the old
+        // container, so neither can survive. A new container is a new era.
+        dropShape(true);
+        unresolvedKey = (foundCount === 1) ? "" : siblingKey;
+        if (foundCount > 1) {
+          containerPtr = "";
+          dropShape(true);
+          records.push("CONTAINER_AMBIGUOUS candidates=" + foundCount
+            + "; belowC is reported as unknown, verdict cached for this sibling set");
+        }
       }
     }
 
@@ -1850,6 +1910,7 @@ const proto17 = (function () {
     let vis = "?";
     let visState = "none";
     let shapeState = "none";
+    let shapeBlocked = false;
 
     if (containerView && containerPtr) {
       if (visKid) {
@@ -1890,34 +1951,50 @@ const proto17 = (function () {
       // replaced a member is a different structure, and the cached value dies
       // with it rather than being carried across.
       if (visKid && shapeCaptured) {
-        const live = readChildren(containerView, "subviews(container.shape)");
-        shapeChecks++;
-        const diff = shapeDiff(live);
-        if (diff) {
-          shapeBreaks++;
-          records.push("SHAPE_BREAK tick=" + tickCount + " reason=" + diff
-            + " container=" + containerPtr + " cached=" + shapeKids.length
-            + " live=" + live.length + " era=" + structureSeq);
-          dropShape(true);
-          visState = "stale";
-          shapeState = "broken";
+        if (scanLedger.shape >= SCAN_SHAPE_MAX) {
+          // The re-check ledger is spent. A cached value that can no longer be
+          // tied to a structure is not presented as current, and the container's
+          // children are not read again in this window.
+          shapeExhausted = true;
+          shapeBlocked = true;
+          shapeState = "unverifiable";
+          records.push("SHAPE_SCAN_BUDGET_EXHAUSTED tick=" + tickCount
+            + " checks=" + scanLedger.shape + "/" + SCAN_SHAPE_MAX
+            + "; container members are no longer re-checked in this window");
         } else {
-          shapeState = "ok";
+          const live = readChildren(containerView, "subviews(container.shape)", "shape");
+          const diff = shapeDiff(live);
+          if (diff) {
+            shapeBreaks++;
+            records.push("SHAPE_BREAK tick=" + tickCount + " reason=" + diff
+              + " container=" + containerPtr + " cached=" + shapeKids.length
+              + " live=" + live.length + " era=" + structureSeq);
+            dropShape(true);
+            visState = "stale";
+            shapeState = "broken";
+          } else {
+            shapeState = "ok";
+          }
         }
       }
 
-      if (visResolved && visKid) {
+      if (visResolved && visKid && !shapeBlocked) {
         vis = visibilityIn(textCached(visKid, "String(visChild)"));
         visState = "ok";
         if (shapeState === "none") shapeState = "ok";
-      } else if (visExhausted || visScanTotal >= SCAN_TOTAL_MAX) {
-        // The window has paid for every container scan it is allowed. No further
-        // scan happens, and no old value is presented as if it were current.
+      } else if (shapeBlocked) {
+        // Structure cannot be re-checked any more, so the cached value has no
+        // proven structure to stand on.
+        visState = "unknown";
+        visUnknownTicks++;
+      } else if (visExhausted || scanLedger.vis >= SCAN_VIS_MAX) {
+        // The visibility-resolution ledger is spent. No further child read
+        // happens, and no old value is presented as if it were current.
         if (!visExhausted) {
           visExhausted = true;
-          records.push("SCAN_BUDGET_EXHAUSTED tick=" + tickCount
-            + " scans=" + visScanTotal + " cap=" + SCAN_TOTAL_MAX
-            + "; no further container child scan is permitted in this window");
+          records.push("VIS_SCAN_BUDGET_EXHAUSTED tick=" + tickCount
+            + " scans=" + scanLedger.vis + "/" + SCAN_VIS_MAX
+            + "; the container's children are not read again in this window");
         }
         visState = "unknown";
         visUnknownTicks++;
@@ -1930,9 +2007,7 @@ const proto17 = (function () {
           visUnknownTicks++;
         } else {
           visEraAttempts++;
-          visScanTotal++;
-          visRescans++;
-          const kids = readChildren(containerView, "subviews(container)");
+          const kids = readChildren(containerView, "subviews(container)", "vis");
           let found = null;
           let foundValue = "";
           let foundIndex = -1;
@@ -1956,7 +2031,7 @@ const proto17 = (function () {
             shapeState = "ok";
             records.push("VIS_RESOLVED tick=" + tickCount + " value=" + foundValue
               + " matches=" + matches + " kids=" + kids.length + " at=" + foundIndex
-              + " era=" + structureSeq + " scans=" + visScanTotal);
+              + " era=" + structureSeq + " visScans=" + scanLedger.vis + "/" + SCAN_VIS_MAX);
           } else {
             // Not a structure change: the era stays, so the attempt counter keeps
             // climbing towards VIS_RESOLVE_MAX instead of restarting.
@@ -1965,7 +2040,7 @@ const proto17 = (function () {
             visUnknownTicks++;
             records.push("VIS_UNRESOLVED tick=" + tickCount + " matches=" + matches
               + " kids=" + kids.length + " attempt=" + visEraAttempts + "/" + VIS_RESOLVE_MAX
-              + " era=" + structureSeq + " scans=" + visScanTotal);
+              + " era=" + structureSeq + " visScans=" + scanLedger.vis + "/" + SCAN_VIS_MAX);
             if (visEraAttempts >= VIS_RESOLVE_MAX) {
               visGiveUpEra = era;
               records.push("VIS_UNKNOWN tick=" + tickCount + " attempts=" + visEraAttempts
@@ -2112,7 +2187,9 @@ const proto17 = (function () {
       + " transition=" + transition + " silenceAfter=" + silentTicks
       + " calls=" + callsThisTick + " desc=" + descThisTick
       + " chars=" + charsThisTick + " subviews=" + subviewsThisTick
-      + " scans=" + visScanTotal + "/" + SCAN_TOTAL_MAX);
+      + " scans=cand" + scanLedger.candidate + "/" + SCAN_CANDIDATE_MAX
+      + ",shape" + scanLedger.shape + "/" + SCAN_SHAPE_MAX
+      + ",vis" + scanLedger.vis + "/" + SCAN_VIS_MAX);
 
     if (records.length) lines.push("  detail:\n" + records.join("\n"));
 
@@ -2150,6 +2227,13 @@ const proto17 = (function () {
           + " object=" + (thrown.proto17Object || "?")
           + " detail=" + String(thrown));
         stop("identity-unavailable");
+        return;
+      }
+      if (thrown.proto17Scan) {
+        note17("FAILED scan-overrun tick=" + tickCount + " gen=" + generation
+          + " where=" + (thrown.proto17Where || "?")
+          + " detail=" + String(thrown));
+        stop("scan-overrun");
         return;
       }
       if (thrown.proto17Budget) {
@@ -2237,18 +2321,21 @@ const proto17 = (function () {
     containerView = null;
     visKid = null;
     visResolved = false;
-    visRescans = 0;
     visUnknownTicks = 0;
     structureSeq = 0;
     visEraAttempts = 0;
-    visScanTotal = 0;
     visGiveUpEra = "";
+    scanLedger.parent = 0;
+    scanLedger.candidate = 0;
+    scanLedger.shape = 0;
+    scanLedger.vis = 0;
+    candExhausted = false;
+    shapeExhausted = false;
     visExhausted = false;
     shapeKids = [];
     shapePtrs = [];
     shapeIndex = -1;
     shapeCaptured = false;
-    shapeChecks = 0;
     shapeBreaks = 0;
     unresolvedKey = "";
     callsThisTick = 0;
@@ -2305,10 +2392,15 @@ const proto17 = (function () {
       + " ticks=" + tickCount + " totalViolations=" + totalViolations
       + " streak=" + violationStreak + " epochs=" + epochs
       + " unknownTotal=" + unknownTotal + " partial=" + partialCount
-      + " visRescans=" + visRescans + " visUnknownTicks=" + visUnknownTicks
-      + " scanTotal=" + visScanTotal + "/" + SCAN_TOTAL_MAX
+      + " visUnknownTicks=" + visUnknownTicks
+      + " scanParent=" + scanLedger.parent + "/" + MAX_TICKS
+      + " scanCand=" + scanLedger.candidate + "/" + SCAN_CANDIDATE_MAX
+      + " scanShape=" + scanLedger.shape + "/" + SCAN_SHAPE_MAX
+      + " scanVis=" + scanLedger.vis + "/" + SCAN_VIS_MAX
+      + " candExhausted=" + (candExhausted ? 1 : 0)
+      + " shapeExhausted=" + (shapeExhausted ? 1 : 0)
       + " visExhausted=" + (visExhausted ? 1 : 0)
-      + " shapeChecks=" + shapeChecks + " shapeBreaks=" + shapeBreaks
+      + " shapeBreaks=" + shapeBreaks
       + " eras=" + structureSeq + " maxChildren=" + MAX_CHILDREN
       + " callBudget=" + CALL_BUDGET
       + " keptHandles=" + cancelHandles.length
