@@ -348,7 +348,8 @@ function makeFlakes(hostView, hostBounds, insertIndex, protectedChildren) {
       return false;
     }
     for (let i = 0; i < protectedChildren.length; i++) {
-      if (directSubviewIndex(hostView, protectedChildren[i]) < insertIndex) {
+      const targetIndex = directSubviewIndex(hostView, protectedChildren[i]);
+      if (targetIndex < 0 || targetIndex < insertIndex) {
         note("protected child moved before insertion; refusing to attach snow");
         return false;
       }
