@@ -77,3 +77,11 @@ proto.8 successfully selected the Home Screen root and attached the one-shot UII
 ## Continuous six-flake keyframe snowfall (proto.10)
 
 proto.9 is the on-device verified white single-flake baseline. proto.10 keeps its validated `SBRootFolderView` selection, ancestor-aware insertion, white UIImageView rendering, and CAKeyframeAnimation approach. It creates six independently animated flakes, distributed across the screen with subtle per-flake horizontal drift and different fall durations (8.4–11.3 seconds). Each animation loops for a long finite count; stopping the tweak removes every animation and view. This revision deliberately avoids CAEmitterLayer, per-frame JavaScript, host fallback, and key-window gate changes. It is an experimental multi-flake step and requires device verification.
+
+## proto.11 — read-only Liquid Glass hierarchy diagnostics
+
+proto.11 is based on the device-confirmed proto.10 behavior: six white UIImageViews with independent looping CAKeyframeAnimations remain attached to the same validated SBRootFolderView insertion point. This revision does not alter particle count, image, tint, alpha, bounds, animation values, view order, zPosition, or host selection.
+
+A bounded read-only sampler runs every two seconds for at most 30 samples (60 seconds). It records visible UIWindow inventory and window levels; exact-class matches for SBFloatingDockPlatterView and SBFolderView; each target's ancestor chain, frame/bounds, visibility, alpha, backing-layer zPosition, sibling index and bounded sibling descriptions; plus the same information for SBRootFolderView and the six snowflake views. It emits a new snapshot only when the hierarchy signature changes. Turning the tweak off cancels the sampler.
+
+The goal is to capture the Home Screen and an opened folder while the same diagnostic window is active, then determine whether the glass platter/folder content and snowfall share a UIWindow and how their view ancestry relates. These are runtime observations, not assumptions based on class names. Exact-class views(...) discovery may return zero if the target class is not exposed by the current SpringBoard/Jinsb runtime. No placement experiment or glass effect is attempted in proto.11. This remains an experimental diagnostic package and is not yet device-verified.
