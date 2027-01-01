@@ -1,4 +1,4 @@
-// SnowTweak — single-flake keyframe proof of concept for Jinsb (proto.7 bounded watcher diagnostics).
+// SnowTweak — single-flake keyframe proof of concept for Jinsb (proto.8 ancestor-aware host insertion).
 // This branch deliberately creates ONE CALayer and ONE CAKeyframeAnimation.
 // No CAEmitterLayer, JS per-frame loop, custom Objective-C subclass, or dylib.
 
@@ -98,25 +98,86 @@ function findHomeScreenHost() {
       continue;
     }
 
-    // Insert before the earliest icon page or dock child. This preserves
-    // earlier background siblings while keeping snow behind icons and dock.
-    let insertIndex = subviews.length;
-    let matched = 0;
-    const protectedViews = [];
-    for (const iconList of iconLists) protectedViews.push(iconList);
-    if (dock) protectedViews.push(dock);
+    // iconListViews and dockView are logical host properties, not
+    // guaranteed to be direct SBRootFolderView subviews. Resolve each target
+    // upward to its direct child under root, then match that child in subviews.
+    // This keeps insertion ordering correct when SpringBoard adds wrappers.
+    function directChildUnderRoot(target) {
+      let current = target;
+      const chain = [];
+      for (let depth = 0; current && depth < 12; depth++) {
+        let parent = null;
+        try { parent = current.superview(); }
+        catch (error) {
+          chain.push("superview-error=" + String(error));
+          return { child: null, chain: chain.join(" <- "), error: String(error) };
+        }
+        if (!parent) {
+          chain.push(String(current) + " <- nil");
+          return { child: null, chain: chain.join(" <- "), error: null };
+        }
+        chain.push(String(current) + " <- " + String(parent));
+        try {
+          if (parent.isEqual_(root)) return { child: current, chain: chain.join(" <- "), error: null };
+        } catch (error) {
+          return { child: null, chain: chain.join(" <- "), error: "root comparison: " + String(error) };
+        }
+        current = parent;
+      }
+      return { child: null, chain: chain.join(" <- "), error: "ancestor-depth-limit" };
+    }
 
-    for (const protectedView of protectedViews) {
-      for (let i = 0; i < subviews.length; i++) {
-        if (subviews[i].isEqual_(protectedView)) {
-          if (i < insertIndex) insertIndex = i;
-          matched++;
-          break;
+    let insertIndex = subviews.length;
+    const targetDiagnostics = [];
+    const directChildren = [];
+    let iconTargetsResolved = 0;
+    let dockResolved = !dock;
+
+    for (let i = 0; i < iconLists.length; i++) {
+      const resolved = directChildUnderRoot(iconLists[i]);
+      let childIndex = -1;
+      if (resolved.child) {
+        for (let j = 0; j < subviews.length; j++) {
+          if (subviews[j].isEqual_(resolved.child)) {
+            childIndex = j;
+            break;
+          }
         }
       }
+      if (childIndex >= 0) {
+        iconTargetsResolved++;
+        directChildren.push(childIndex);
+        if (childIndex < insertIndex) insertIndex = childIndex;
+      }
+      targetDiagnostics.push("iconList#" + i + "{childIndex=" + childIndex
+        + ",chain=" + resolved.chain + (resolved.error ? ",error=" + resolved.error : "") + "}");
     }
-    if (matched === 0 || insertIndex >= subviews.length) {
-      inventory.push("candidate#" + rootIndex + " rejected=icon-dock-not-found-in-subviews");
+
+    if (dock) {
+      const resolvedDock = directChildUnderRoot(dock);
+      let dockIndex = -1;
+      if (resolvedDock.child) {
+        for (let j = 0; j < subviews.length; j++) {
+          if (subviews[j].isEqual_(resolvedDock.child)) {
+            dockIndex = j;
+            break;
+          }
+        }
+      }
+      if (dockIndex >= 0) {
+        dockResolved = true;
+        directChildren.push(dockIndex);
+        if (dockIndex < insertIndex) insertIndex = dockIndex;
+      }
+      targetDiagnostics.push("dock{childIndex=" + dockIndex
+        + ",chain=" + resolvedDock.chain + (resolvedDock.error ? ",error=" + resolvedDock.error : "") + "}");
+    }
+
+    if (iconTargetsResolved === 0 || !dockResolved || insertIndex >= subviews.length) {
+      inventory.push("candidate#" + rootIndex + " rejected=protected-host-ancestor-unresolved"
+        + " iconTargetsResolved=" + iconTargetsResolved + "/" + iconLists.length
+        + " dockResolved=" + dockResolved
+        + " targetPaths=[" + targetDiagnostics.join(" || ") + "]");
       continue;
     }
 
