@@ -1,4 +1,4 @@
-// SnowTweak — single-flake keyframe proof of concept for Jinsb (proto.8 ancestor-aware host insertion).
+// SnowTweak — single-flake keyframe proof of concept for Jinsb (proto.9 explicit white snowflake tint).
 // This branch deliberately creates ONE CALayer and ONE CAKeyframeAnimation.
 // No CAEmitterLayer, JS per-frame loop, custom Objective-C subclass, or dylib.
 
@@ -264,7 +264,8 @@ function makeFlake(hostView, hostBounds, insertIndex) {
       return false;
     }
 
-    const tinted = image.imageWithTintColor_(cls("UIColor").whiteColor());
+    const whiteColor = cls("UIColor").whiteColor();
+    const tinted = image.imageWithTintColor_(whiteColor);
     if (!tinted) {
       note("could not create tinted snowflake image; no view attached");
       return false;
@@ -296,6 +297,9 @@ function makeFlake(hostView, hostBounds, insertIndex) {
     view.setBounds_([0, 0, FLAKE_SIZE, FLAKE_SIZE]);
     view.setCenter_([x0, y0]);
     view.setContentMode_(1); // UIViewContentModeScaleAspectFit
+    // UIImageView can apply its inherited system tint to template images.
+    // Pin the view tint explicitly so the snowflake remains white on SpringBoard.
+    view.setTintColor_(whiteColor);
     view.setUserInteractionEnabled_(false);
     view.setOpaque_(false);
     view.setBackgroundColor_(cls("UIColor").clearColor());
