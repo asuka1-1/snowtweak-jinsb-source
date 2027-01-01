@@ -1,10 +1,13 @@
-# SnowTweak — Keyframe Prototype 0.1.0-proto.2
+# SnowTweak — Keyframe Prototype 0.1.0-proto.3
 
 This is an isolated proof-of-concept branch. It does not replace or modify the existing alpha branches or the default branch.
 
 ## What it tests
 
 - One non-interactive `UIImageView` carrying the SF Symbol snowflake image, using its UIKit-managed backing `CALayer` for animation.
+- Host is `SBRootFolderView`, the iOS 17+ Home Screen icon container, not a guessed top-level `UIWindow`.
+- The flake is inserted immediately before the earliest `iconListViews` / dock child, so it should sit above earlier background siblings but behind icon pages and dock.
+- The backing layer keeps default `zPosition` (zero); no elevated z-order can undo the view insertion order.
 - One `CAKeyframeAnimation` animating the layer's `position`.
 - Three explicit points in the selected SpringBoard host layer's coordinate space: above the top edge, mid-screen, and below the bottom edge.
 - A single 10-second downward pass with a deliberately small horizontal drift.
@@ -39,3 +42,8 @@ SpringBoard Home Screen / desktop only. This is a diagnostic prototype, not a re
 ## Host-window selection safeguard
 
 The Jinsb `views("UIWindow")` helper enumerates visible internal SpringBoard windows, not just a single desktop window. The earlier lowest-`windowLevel` heuristic was therefore unsafe. This prototype now fails closed unless a visible candidate reports both `isKeyWindow` and a non-null `rootViewController`; it logs a one-time candidate inventory and uses the lowest level only among candidates that pass those checks. This is a conservative selection heuristic, not proof that every iOS 27.2 SpringBoard configuration exposes the Home Screen window this way. Device validation is still required before relying on it.
+
+
+## Wallpaper / icon compositing experiment
+
+The earlier implementation attached a transparent overlay to the top of a `UIWindow` and raised it above all siblings. That can show wallpaper through transparent pixels, but it necessarily draws snow above icons. Jinsb's bundled Atria source identifies `SBRootFolderView` as the Home Screen view hosted by `SBRootFolderController` on iOS 17+ (its comment explicitly says this path was checked on iOS 27.2), and exposes `iconListViews` plus `dockView`. This prototype now uses that root view and inserts the flake immediately before the earliest icon/dock child. The intention is to place snow between earlier background siblings and the icons/dock. It is a source-grounded hierarchy strategy, not yet a device-confirmed statement about the wallpaper sibling order or clipping; candidate bounds, child counts, insertion index, and clipping are logged for verification.
