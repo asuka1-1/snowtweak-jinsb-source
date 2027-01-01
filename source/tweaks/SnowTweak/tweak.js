@@ -82,7 +82,7 @@ function findHomeScreenHost() {
     let reject = "eligible";
     if (readError) reject = "getter-error(" + readError + ")";
     else if (rootHidden) reject = "root-hidden";
-    else if (rootAlpha < 0.01) reject = "root-alpha-below-0.01";
+    else if (!(rootAlpha >= 0.01)) reject = "root-alpha-below-0.01-or-invalid";
     else if (!window) reject = "root-window-nil";
     else if (windowHidden) reject = "window-hidden";
     else if (!windowKey) reject = "window-not-key";
