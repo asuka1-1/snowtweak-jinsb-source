@@ -1,8 +1,8 @@
 {
   "id": "com.snowtweak.jinsb.keyframe-proto",
   "name": "SnowTweak Keyframe Prototype",
-  "version": "0.1.0-proto.11",
+  "version": "0.1.0-proto.12",
   "author": "SnowTweak Reborn",
   "section": "Appearance",
-  "description": "Six white looping flakes on the validated Home Screen host, with read-only Dock platter, folder, window, and ancestor hierarchy diagnostics. No placement or animation changes."
+  "description": "Six white looping flakes with strict all-icon-list and Dock host resolution plus post-insert sibling-order verification."
 }
