@@ -13,6 +13,7 @@ let windowWatcher = null;
 let running = true;
 let loggedStart = false;
 let loggedWindowInventory = false;
+let loggedNoEligibleWindow = false;
 
 function note(message) {
   try { log("[SnowTweak][KeyframeProto] " + message); } catch (_) {}
@@ -50,12 +51,19 @@ function findSpringBoardWindow() {
     }
   }
 
-  if (!loggedWindowInventory) {
+  if (!loggedWindowInventory && windows.length > 0) {
     note("window candidates=" + windows.length + " " + inventory.join(" || "));
     loggedWindowInventory = true;
   }
-  if (!selected) note("no eligible key window with rootViewController; refusing unsafe fallback");
-  else note("selected key window with rootViewController; level=" + selectedLevel);
+  if (!selected) {
+    if (!loggedNoEligibleWindow && windows.length > 0) {
+      note("no eligible key window with rootViewController; refusing unsafe fallback");
+      loggedNoEligibleWindow = true;
+    }
+  } else {
+    loggedNoEligibleWindow = false;
+    note("selected key window with rootViewController; level=" + selectedLevel);
+  }
   return selected;
 }
 
