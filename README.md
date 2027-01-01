@@ -1,4 +1,4 @@
-# SnowTweak — Keyframe Prototype 0.1.0-proto.8
+# SnowTweak — Keyframe Prototype 0.1.0-proto.12
 
 This is an isolated proof-of-concept branch. It does not replace or modify the existing alpha branches or the default branch.
 
@@ -85,3 +85,12 @@ proto.11 is based on the device-confirmed proto.10 behavior: six white UIImageVi
 A bounded read-only sampler runs every two seconds for at most 30 samples (60 seconds). It records UIWindow inventory and window levels; exact-class matches for SBFloatingDockPlatterView and SBFolderView; each target's ancestor chain, frame/bounds, visibility, alpha, backing-layer zPosition, sibling index and bounded sibling descriptions; plus the same information for SBRootFolderView and the six snowflake views. It emits a new snapshot only when the hierarchy signature changes. Turning the tweak off cancels the sampler.
 
 The goal is to capture the Home Screen and an opened folder while the same diagnostic window is active, then determine whether the glass platter/folder content and snowfall share a UIWindow and how their view ancestry relates. These are runtime observations, not assumptions based on class names. Exact-class views(...) discovery may return zero if the target class is not exposed by the current SpringBoard/Jinsb runtime. No placement experiment or glass effect is attempted in proto.11. This remains an experimental diagnostic package and is not yet device-verified.
+
+
+## proto.12 — strict host resolution and sibling-order verification
+
+proto.12 is based on the proto.11 diagnostic branch. It retains the six white UIImageViews, their independent CAKeyframeAnimations, the existing start positions, drift values, durations, tint, alpha, and SpringBoard host-selection visibility/key-window gates. It does not change the animation path or particle count.
+
+The host gate is stricter: every entry returned by `iconListViews` must independently resolve through its superview chain to a direct child of the selected `SBRootFolderView`; if a dock view exists, it must resolve too. Missing, ambiguous, or out-of-order protected children cause a safe refusal rather than a partial attachment. Before attaching, the code confirms every protected child is present after the planned insertion index. After each flake is inserted, it reads back the actual `subviews` array and verifies that the flake is a direct child and remains behind every protected icon/dock child. Any failed check aborts and removes the flakes created in that attempt.
+
+This is a defensive host-ordering correction motivated by the proto.11 hierarchy evidence. It does not claim to identify the previously truncated sibling at index 6, nor does it prove Liquid Glass compositor behavior. The six-flake animation remains experimental and requires device verification. The default branch and proto.10 are unchanged.
