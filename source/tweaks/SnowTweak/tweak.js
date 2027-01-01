@@ -1,4 +1,4 @@
-// SnowTweak — multi-flake keyframe snowfall prototype for Jinsb (proto.10 continuous white flakes).
+// SnowTweak — multi-flake keyframe snowfall prototype for Jinsb (proto.12 strict host ordering).
 // This branch creates a small fixed set of UIImageViews, each with one looping CAKeyframeAnimation.
 // No CAEmitterLayer, JS per-frame loop, custom Objective-C subclass, or dylib.
 
@@ -31,10 +31,11 @@ function findHomeScreenHost() {
   let selected = null;
   let selectedBounds = null;
   let selectedInsertIndex = -1;
+  let selectedProtectedChildren = [];
   const inventory = [];
 
-  // Diagnostic-only revision: inspect every eligibility gate independently.
-  // The acceptance conditions and insertion strategy remain unchanged.
+  // proto.12: keep the existing visibility/key-window gates, but require
+  // every icon list and the dock (when present) to resolve unambiguously.
   for (let rootIndex = 0; rootIndex < roots.length; rootIndex++) {
     const root = roots[rootIndex];
     const state = [];
@@ -134,7 +135,7 @@ function findHomeScreenHost() {
 
     let insertIndex = subviews.length;
     const targetDiagnostics = [];
-    const directChildren = [];
+    const protectedChildren = [];
     let iconTargetsResolved = 0;
     let dockResolved = !dock;
 
@@ -151,7 +152,7 @@ function findHomeScreenHost() {
       }
       if (childIndex >= 0) {
         iconTargetsResolved++;
-        directChildren.push(childIndex);
+        protectedChildren.push(resolved.child);
         if (childIndex < insertIndex) insertIndex = childIndex;
       }
       targetDiagnostics.push("iconList#" + i + "{childIndex=" + childIndex
@@ -171,18 +172,40 @@ function findHomeScreenHost() {
       }
       if (dockIndex >= 0) {
         dockResolved = true;
-        directChildren.push(dockIndex);
+        protectedChildren.push(resolvedDock.child);
         if (dockIndex < insertIndex) insertIndex = dockIndex;
       }
       targetDiagnostics.push("dock{childIndex=" + dockIndex
         + ",chain=" + resolvedDock.chain + (resolvedDock.error ? ",error=" + resolvedDock.error : "") + "}");
     }
 
-    if (iconTargetsResolved === 0 || !dockResolved || insertIndex >= subviews.length) {
+    if (iconTargetsResolved !== iconLists.length || !dockResolved
+        || insertIndex < 0 || insertIndex >= subviews.length
+        || protectedChildren.length !== iconLists.length + (dock ? 1 : 0)) {
       inventory.push("candidate#" + rootIndex + " rejected=protected-host-ancestor-unresolved"
         + " iconTargetsResolved=" + iconTargetsResolved + "/" + iconLists.length
         + " dockResolved=" + dockResolved
+        + " protectedChildren=" + protectedChildren.length
         + " targetPaths=[" + targetDiagnostics.join(" || ") + "]");
+      continue;
+    }
+
+    // Verify every resolved direct child is still present and strictly above
+    // the planned insertion point. Duplicate targets are harmless, but each
+    // logical icon list must independently resolve to a real root child.
+    let orderingValid = true;
+    const protectedIndices = [];
+    for (let i = 0; i < protectedChildren.length; i++) {
+      let found = -1;
+      for (let j = 0; j < subviews.length; j++) {
+        try { if (subviews[j].isEqual_(protectedChildren[i])) { found = j; break; } } catch (_) {}
+      }
+      protectedIndices.push(found);
+      if (found <= insertIndex) orderingValid = false;
+    }
+    if (!orderingValid) {
+      inventory.push("candidate#" + rootIndex + " rejected=protected-child-order-invalid"
+        + " insertIndex=" + insertIndex + " protectedIndices=[" + protectedIndices.join(",") + "]");
       continue;
     }
 
@@ -221,6 +244,7 @@ function findHomeScreenHost() {
     selected = root;
     selectedBounds = bounds;
     selectedInsertIndex = insertIndex;
+    selectedProtectedChildren = protectedChildren;
     break;
   }
 
@@ -237,7 +261,8 @@ function findHomeScreenHost() {
     loggedNoEligibleWindow = false;
     note("selected SBRootFolderView; insertion index=" + selectedInsertIndex);
   }
-  return selected ? { view: selected, bounds: selectedBounds, insertIndex: selectedInsertIndex } : null;
+  return selected ? { view: selected, bounds: selectedBounds, insertIndex: selectedInsertIndex,
+    protectedChildren: selectedProtectedChildren } : null;
 }
 function removeFlakes() {
   const viewsToRemove = flakeViews.slice();
@@ -261,7 +286,7 @@ function removeFlakes() {
   flakeReady = false;
 }
 
-function makeFlakes(hostView, hostBounds, insertIndex) {
+function makeFlakes(hostView, hostBounds, insertIndex, protectedChildren) {
   try {
     const image = cls("UIImage").systemImageNamed_("snowflake");
     if (!image) {
@@ -311,6 +336,26 @@ function makeFlakes(hostView, hostBounds, insertIndex) {
         view.setBackgroundColor_(cls("UIColor").clearColor());
         view.setAlpha_(0.92);
         hostView.insertSubview_atIndex_(view, insertIndex);
+        flakeViews.push(view);
+
+        // Read back the actual UIKit sibling order after insertion. If any
+        // protected icon/dock child is missing or behind this flake, abort.
+        const currentSiblings = hostView.subviews();
+        let flakeIndex = -1;
+        for (let j = 0; j < currentSiblings.length; j++) {
+          try { if (currentSiblings[j].isEqual_(view)) { flakeIndex = j; break; } } catch (_) {}
+        }
+        if (flakeIndex < 0) throw new Error("inserted flake is not a direct host child");
+        for (let j = 0; j < protectedChildren.length; j++) {
+          let protectedIndex = -1;
+          for (let k = 0; k < currentSiblings.length; k++) {
+            try { if (currentSiblings[k].isEqual_(protectedChildren[j])) { protectedIndex = k; break; } } catch (_) {}
+          }
+          if (protectedIndex <= flakeIndex) {
+            throw new Error("protected icon/dock child ordering check failed: flake="
+              + flakeIndex + " protected=" + protectedIndex);
+          }
+        }
 
         const layer = view.layer();
         if (!layer) throw new Error("UIImageView backing layer unavailable");
@@ -332,7 +377,6 @@ function makeFlakes(hostView, hostBounds, insertIndex) {
         animation.setFillMode_("forwards");
         layer.addAnimation_forKey_(animation, "snow-fall-loop");
 
-        flakeViews.push(view);
         flakeAnimationLayers.push(layer);
       } catch (error) {
         if (view) {
@@ -385,7 +429,7 @@ function attachOrRefresh(reason) {
     }
     attachedHostView = rootView;
     attachedBoundsSignature = signature;
-    makeFlakes(rootView, bounds, host.insertIndex);
+    makeFlakes(rootView, bounds, host.insertIndex, host.protectedChildren);
     loggedStart = true;
   } catch (error) {
     note("attach failed safely: " + String(error));
