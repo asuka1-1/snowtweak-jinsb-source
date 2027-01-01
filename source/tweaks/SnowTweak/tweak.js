@@ -1,11 +1,16 @@
-// SnowTweak — single-flake keyframe proof of concept for Jinsb (proto.9 explicit white snowflake tint).
-// This branch deliberately creates ONE CALayer and ONE CAKeyframeAnimation.
+// SnowTweak — multi-flake keyframe snowfall prototype for Jinsb (proto.10 continuous white flakes).
+// This branch creates a small fixed set of UIImageViews, each with one looping CAKeyframeAnimation.
 // No CAEmitterLayer, JS per-frame loop, custom Objective-C subclass, or dylib.
 
 const FLAKE_NAME = "com.snowtweak.jinsb.keyframe-prototype";
 const FLAKE_SIZE = 16;
-let flakeView = null;
-let flakeAnimationLayer = null;
+const FLAKE_COUNT = 6;
+const FLAKE_X = [0.10, 0.27, 0.44, 0.61, 0.78, 0.92];
+const FLAKE_Y = [0.06, 0.22, 0.38, 0.54, 0.70, 0.86];
+const FLAKE_DRIFT = [6, -5, 7, -6, 4, -7];
+const FLAKE_DURATION = [8.4, 10.1, 9.2, 11.3, 8.9, 10.7];
+let flakeViews = [];
+let flakeAnimationLayers = [];
 let flakeReady = false;
 let attachedHostView = null;
 let attachedBoundsSignature = "";
@@ -234,40 +239,40 @@ function findHomeScreenHost() {
   }
   return selected ? { view: selected, bounds: selectedBounds, insertIndex: selectedInsertIndex } : null;
 }
-function removeFlake() {
-  const view = flakeView;
-  if (!view) return;
-
-  try {
-    const layer = flakeAnimationLayer || view.layer();
-    if (layer) layer.removeAllAnimations();
-  } catch (error) {
-    note("remove animations safely: " + String(error));
+function removeFlakes() {
+  const viewsToRemove = flakeViews.slice();
+  const layersToRemove = flakeAnimationLayers.slice();
+  for (let i = 0; i < viewsToRemove.length; i++) {
+    const view = viewsToRemove[i];
+    try {
+      const layer = layersToRemove[i] || view.layer();
+      if (layer) layer.removeAllAnimations();
+    } catch (error) {
+      note("remove flake animation safely #" + i + ": " + String(error));
+    }
+    try {
+      view.removeFromSuperview();
+    } catch (error) {
+      note("detach flake safely #" + i + ": " + String(error));
+    }
   }
-
-  try {
-    view.removeFromSuperview();
-    flakeView = null;
-    flakeAnimationLayer = null;
-    flakeReady = false;
-  } catch (error) {
-    note("detach flake view safely; will retry: " + String(error));
-  }
+  flakeViews = [];
+  flakeAnimationLayers = [];
+  flakeReady = false;
 }
 
-function makeFlake(hostView, hostBounds, insertIndex) {
-  let view = null;
+function makeFlakes(hostView, hostBounds, insertIndex) {
   try {
     const image = cls("UIImage").systemImageNamed_("snowflake");
     if (!image) {
-      note("SF Symbol snowflake unavailable; no view attached");
+      note("SF Symbol snowflake unavailable; no views attached");
       return false;
     }
 
     const whiteColor = cls("UIColor").whiteColor();
     const tinted = image.imageWithTintColor_(whiteColor);
     if (!tinted) {
-      note("could not create tinted snowflake image; no view attached");
+      note("could not create tinted snowflake image; no views attached");
       return false;
     }
 
@@ -277,89 +282,79 @@ function makeFlake(hostView, hostBounds, insertIndex) {
     const height = Number(hostBounds[3]);
     if (!(width > 0) || !(height > 0)) return false;
 
-    // SBRootFolderView subviews use the root view's point coordinate space.
-    const x0 = left + width * 0.50;
-    const x1 = x0 + 10;
-    const y0 = top - FLAKE_SIZE;
-    const y1 = top + height * 0.50;
-    const y2 = top + height + FLAKE_SIZE;
-
-    // UIImageView accepts UIImage directly. This avoids passing CGImageRef
-    // through the JS bridge's raw-pointer conversion as an Objective-C object.
-    view = cls("UIImageView").alloc().initWithImage_(tinted);
-    if (!view) {
-      note("UIImageView creation failed");
-      return false;
-    }
-
-    flakeView = view;
-    flakeReady = false;
-    view.setBounds_([0, 0, FLAKE_SIZE, FLAKE_SIZE]);
-    view.setCenter_([x0, y0]);
-    view.setContentMode_(1); // UIViewContentModeScaleAspectFit
-    // UIImageView can apply its inherited system tint to template images.
-    // Pin the view tint explicitly so the snowflake remains white on SpringBoard.
-    view.setTintColor_(whiteColor);
-    view.setUserInteractionEnabled_(false);
-    view.setOpaque_(false);
-    view.setBackgroundColor_(cls("UIColor").clearColor());
-    view.setAlpha_(0.92);
-    // Keep snow behind icon pages and dock; elevated zPosition would defeat
-    // the UIKit subview order, so leave the backing layer at its default z=0.
-    hostView.insertSubview_atIndex_(view, insertIndex);
-
-    const layer = view.layer();
-    if (!layer) {
-      note("UIImageView backing layer unavailable");
-      removeFlake();
-      return false;
-    }
-    flakeAnimationLayer = layer;
-    layer.setName_(FLAKE_NAME);
-    layer.setMasksToBounds_(false);
-
-    // CGPoint values are copied across the bridge as NSValue instances.
     const point = cls("NSValue").valueWithCGPoint_;
-    const animation = cls("CAKeyframeAnimation").animationWithKeyPath_("position");
-    if (!point || !animation) {
-      note("CGPoint NSValue or CAKeyframeAnimation unavailable");
-      removeFlake();
+    if (!point) {
+      note("CGPoint NSValue unavailable; no views attached");
       return false;
     }
 
-    animation.setValues_([
-      point([x0, y0]),
-      point([x1, y1]),
-      point([x1, y2])
-    ]);
-    animation.setKeyTimes_([0, 0.5, 1]);
-    animation.setCalculationMode_("linear");
-    animation.setDuration_(10.0);
-    animation.setRepeatCount_(0.0);
-    animation.setRemovedOnCompletion_(false);
-    animation.setFillMode_("forwards");
-    layer.addAnimation_forKey_(animation, "snow-fall-once");
-    flakeReady = true;
+    for (let i = 0; i < FLAKE_COUNT; i++) {
+      const x = left + width * FLAKE_X[i];
+      const y = top + height * FLAKE_Y[i];
+      const drift = FLAKE_DRIFT[i];
+      const yEnd = top + height + FLAKE_SIZE;
+      let view = null;
 
-    // whenGone restores SpringBoard state only when Jinsb exits; it is not an
-    // animation-completion callback. Remove this one-shot view just after its
-    // 10-second Core Animation pass. Guard identity so an old timer cannot
-    // remove a replacement flake after a host/bounds refresh.
-    after(10.2, () => {
-      if (!running || !flakeView || !flakeView.isEqual_(view)) return;
-      note("one-shot animation complete; removing flake view");
-      removeFlake();
-    });
+      try {
+        // Each flake gets its own UIImageView and CAKeyframeAnimation.
+        // Starting at distributed vertical positions avoids a synchronized
+        // clump while keeping every particle on the same proven host.
+        view = cls("UIImageView").alloc().initWithImage_(tinted);
+        if (!view) throw new Error("UIImageView creation failed");
 
-    whenGone(view, "setHidden:", 1);
+        view.setBounds_([0, 0, FLAKE_SIZE, FLAKE_SIZE]);
+        view.setCenter_([x, y]);
+        view.setContentMode_(1); // UIViewContentModeScaleAspectFit
+        view.setTintColor_(whiteColor);
+        view.setUserInteractionEnabled_(false);
+        view.setOpaque_(false);
+        view.setBackgroundColor_(cls("UIColor").clearColor());
+        view.setAlpha_(0.92);
+        hostView.insertSubview_atIndex_(view, insertIndex);
 
-    note("one flake UIImageView attached; bounds=" + String(hostBounds)
-      + " path=(" + x0 + "," + y0 + ")->(" + x1 + "," + y1
-      + ")->(" + x1 + "," + y2 + ") duration=10s");
+        const layer = view.layer();
+        if (!layer) throw new Error("UIImageView backing layer unavailable");
+        layer.setName_(FLAKE_NAME + "-" + i);
+        layer.setMasksToBounds_(false);
+
+        const animation = cls("CAKeyframeAnimation").animationWithKeyPath_("position");
+        if (!animation) throw new Error("CAKeyframeAnimation unavailable");
+        animation.setValues_([
+          point([x, y]),
+          point([x + drift, y + height * 0.50]),
+          point([x + drift * 0.50, yEnd])
+        ]);
+        animation.setKeyTimes_([0, 0.5, 1]);
+        animation.setCalculationMode_("linear");
+        animation.setDuration_(FLAKE_DURATION[i]);
+        animation.setRepeatCount_(1000000.0);
+        animation.setRemovedOnCompletion_(false);
+        animation.setFillMode_("forwards");
+        layer.addAnimation_forKey_(animation, "snow-fall-loop");
+
+        flakeViews.push(view);
+        flakeAnimationLayers.push(layer);
+      } catch (error) {
+        if (view) {
+          try { view.removeFromSuperview(); } catch (_) {}
+        }
+        throw new Error("flake #" + i + ": " + String(error));
+      }
+    }
+
+    flakeReady = flakeViews.length === FLAKE_COUNT;
+    if (!flakeReady) {
+      removeFlakes();
+      return false;
+    }
+
+    whenGone(flakeViews[0], "setHidden:", 1);
+    note("continuous snowfall attached; flakes=" + flakeViews.length
+      + ", white UIImageViews, independent keyframes, duration range=8.4-11.3s");
     return true;
   } catch (error) {
-    note("flake creation failed; cleaning up: " + String(error));
-    if (view) removeFlake();
+    note("multi-flake creation failed; cleaning up: " + String(error));
+    removeFlakes();
     return false;
   }
 }
@@ -379,16 +374,16 @@ function attachOrRefresh(reason) {
     if (!bounds || bounds.length < 4) return;
     const signature = String(bounds) + "|index=" + host.insertIndex;
     const sameHost = attachedHostView && !!rootView.isEqual_(attachedHostView);
-    if (sameHost && signature === attachedBoundsSignature && flakeView && flakeReady) return;
+    if (sameHost && signature === attachedBoundsSignature && flakeViews.length === FLAKE_COUNT && flakeReady) return;
 
-    removeFlake();
-    if (flakeView) {
-      note("previous layer still attached; postponing replacement until cleanup succeeds");
+    removeFlakes();
+    if (flakeViews.length > 0) {
+      note("previous flakes still attached; postponing replacement until cleanup succeeds");
       return;
     }
     attachedHostView = rootView;
     attachedBoundsSignature = signature;
-    makeFlake(rootView, bounds, host.insertIndex);
+    makeFlakes(rootView, bounds, host.insertIndex);
     loggedStart = true;
   } catch (error) {
     note("attach failed safely: " + String(error));
@@ -429,7 +424,7 @@ function stopPrototype() {
     windowWatcher = null;
   }
   flakeReady = false;
-  removeFlake();
+  removeFlakes();
   attachedHostView = null;
   attachedBoundsSignature = "";
   note("stopped; prototype layer removed");
