@@ -1,8 +1,8 @@
 {
   "id": "com.snowtweak.jinsb.keyframe-proto",
   "name": "SnowTweak Keyframe Prototype",
-  "version": "0.1.0-proto.7",
+  "version": "0.1.0-proto.8",
   "author": "SnowTweak Reborn",
   "section": "Appearance",
-  "description": "One-flake CAKeyframeAnimation proof of concept with bounded, per-sample Home Screen host diagnostics. Experimental and not device-verified."
+  "description": "One-flake CAKeyframeAnimation proof of concept with ancestor-aware icon/dock host insertion. Experimental and not device-verified."
 }
