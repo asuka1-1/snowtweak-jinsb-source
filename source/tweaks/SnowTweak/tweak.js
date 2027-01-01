@@ -615,6 +615,13 @@ function stopGlassDiagnostics() {
 //   longer an order=na fallback that would silently downgrade the signature
 //   and hide a real sibling reorder.
 //
+// v6 (one-item minimal pass): sample-error semantics.
+//   A throwing sample is a diagnostic failure, not a structural observation. It is
+//   reported as "PROBE2 sample=N SAMPLE-ERROR <exception>" on every occurrence, it
+//   is never labelled changed=1, and it never enters lastSignature, so the next
+//   good sample is still compared against the last real structure. The 30-sample
+//   cap and the 2 s interval are unchanged.
+//
 // v5 (one-item minimal pass): a failed parent.subviews() read is also fatal.
 //   Without the sibling list the order vector cannot be verified, so the sample
 //   is abandoned with "PROBE2 FAILED sibling-order-unreadable" (carrying
@@ -1010,7 +1017,10 @@ const probe2 = (function () {
     try {
       result = sample();
     } catch (e) {
-      result = { sig: "sample-error", detail: "sample-error=" + String(e), fatal: false };
+      // Diagnostic failure, not a structural observation: empty signature so it can
+      // never be mistaken for a stable structure, and an explicit error flag so the
+      // driver never labels it changed=0/1.
+      result = { sig: "", detail: String(e), fatal: false, error: true };
     }
 
     if (result.fatal) {
@@ -1020,6 +1030,15 @@ const probe2 = (function () {
           + " sample=" + sampleCount + " gen=" + generation
           + "\n" + result.detail);
       } catch (_) {}
+      return;
+    }
+
+    if (result.error) {
+      try {
+        note("PROBE2 sample=" + sampleCount + " SAMPLE-ERROR " + result.detail
+          + " gen=" + generation);
+      } catch (_) {}
+      if (sampleCount >= MAX_SAMPLES) stop();
       return;
     }
 
