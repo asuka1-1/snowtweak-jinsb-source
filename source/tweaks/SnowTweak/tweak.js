@@ -4,7 +4,8 @@
 
 const FLAKE_NAME = "com.snowtweak.jinsb.keyframe-prototype";
 const FLAKE_SIZE = 16;
-let flakeLayer = null;
+let flakeView = null;
+let flakeAnimationLayer = null;
 let flakeReady = false;
 let attachedHostLayer = null;
 let attachedWindow = null;
@@ -40,36 +41,38 @@ function findSpringBoardWindow() {
 }
 
 function removeFlake() {
-  const layer = flakeLayer;
-  if (!layer) return;
-
-  // Keep the reference until detachment succeeds, so a later watcher/stop
-  // can retry cleanup if a remote call temporarily fails.
-  try { layer.removeAllAnimations(); }
-  catch (error) { note("remove animations safely: " + String(error)); }
+  const view = flakeView;
+  if (!view) return;
 
   try {
-    layer.removeFromSuperlayer();
-    flakeLayer = null;
+    const layer = flakeAnimationLayer || view.layer();
+    if (layer) layer.removeAllAnimations();
+  } catch (error) {
+    note("remove animations safely: " + String(error));
+  }
+
+  try {
+    view.removeFromSuperview();
+    flakeView = null;
+    flakeAnimationLayer = null;
     flakeReady = false;
   } catch (error) {
-    note("detach flake safely; will retry: " + String(error));
+    note("detach flake view safely; will retry: " + String(error));
   }
 }
 
-function makeFlake(hostLayer, hostBounds) {
-  let layer = null;
+function makeFlake(window, hostBounds) {
+  let view = null;
   try {
     const image = cls("UIImage").systemImageNamed_("snowflake");
     if (!image) {
-      note("SF Symbol snowflake unavailable; no layer attached");
+      note("SF Symbol snowflake unavailable; no view attached");
       return false;
     }
 
     const tinted = image.imageWithTintColor_(cls("UIColor").whiteColor());
-    const cgImage = tinted ? tinted.CGImage() : null;
-    if (!cgImage) {
-      note("could not obtain CGImage; no layer attached");
+    if (!tinted) {
+      note("could not create tinted snowflake image; no view attached");
       return false;
     }
 
@@ -79,37 +82,44 @@ function makeFlake(hostLayer, hostBounds) {
     const height = Number(hostBounds[3]);
     if (!(width > 0) || !(height > 0)) return false;
 
-    // One controlled path in the host layer's own coordinate space:
-    // top centre -> mid-screen with a tiny horizontal drift -> bottom.
+    // UIWindow subviews use the window's point coordinate space.
     const x0 = left + width * 0.50;
     const x1 = x0 + 10;
     const y0 = top - FLAKE_SIZE;
     const y1 = top + height * 0.50;
     const y2 = top + height + FLAKE_SIZE;
 
-    layer = cls("CALayer").layer();
-    if (!layer) {
-      note("CALayer unavailable");
+    // UIImageView accepts UIImage directly. This avoids passing CGImageRef
+    // through the JS bridge's raw-pointer conversion as an Objective-C object.
+    view = cls("UIImageView").alloc().initWithImage_(tinted);
+    if (!view) {
+      note("UIImageView creation failed");
       return false;
     }
 
-    // Track the layer immediately. Any later bridge exception can now be
-    // cleaned up by this function, the watcher, or the switch-off path.
-    flakeLayer = layer;
+    flakeView = view;
     flakeReady = false;
-    layer.setName_(FLAKE_NAME);
-    layer.setContents_(cgImage);
-    layer.setContentsScale_(Number(device.scale) || 3);
-    layer.setContentsGravity_("resizeAspect");
-    layer.setBounds_([0, 0, FLAKE_SIZE, FLAKE_SIZE]);
-    layer.setPosition_([x0, y0]);
-    layer.setOpacity_(0.92);
+    view.setName_ ? view.setName_(FLAKE_NAME) : null;
+    view.setBounds_([0, 0, FLAKE_SIZE, FLAKE_SIZE]);
+    view.setCenter_([x0, y0]);
+    view.setContentMode_(1); // UIViewContentModeScaleAspectFit
+    view.setUserInteractionEnabled_(false);
+    view.setOpaque_(false);
+    view.setBackgroundColor_(cls("UIColor").clearColor());
+    view.setAlpha_(0.92);
+    window.addSubview_(view);
+
+    const layer = view.layer();
+    if (!layer) {
+      note("UIImageView backing layer unavailable");
+      removeFlake();
+      return false;
+    }
+    flakeAnimationLayer = layer;
     layer.setZPosition_(10000);
     layer.setMasksToBounds_(false);
-    hostLayer.addSublayer_(layer);
 
-    // Jinsb converts numeric arrays to CGPoint structs. NSValue packages
-    // those points for CAKeyframeAnimation's NSArray-valued "values".
+    // CGPoint values are copied across the bridge as NSValue instances.
     const point = cls("NSValue").valueWithCGPoint_;
     const animation = cls("CAKeyframeAnimation").animationWithKeyPath_("position");
     if (!point || !animation) {
@@ -132,16 +142,15 @@ function makeFlake(hostLayer, hostBounds) {
     layer.addAnimation_forKey_(animation, "snow-fall-once");
     flakeReady = true;
 
-    // If Jinsb exits unexpectedly, SpringBoard hides this test layer.
-    whenGone(layer, "setHidden:", 1);
+    whenGone(view, "setHidden:", 1);
 
-    note("one flake attached; hostBounds=" + String(hostBounds)
+    note("one flake UIImageView attached; bounds=" + String(hostBounds)
       + " path=(" + x0 + "," + y0 + ")->(" + x1 + "," + y1
       + ")->(" + x1 + "," + y2 + ") duration=10s");
     return true;
   } catch (error) {
     note("flake creation failed; cleaning up: " + String(error));
-    if (layer) removeFlake();
+    if (view) removeFlake();
     return false;
   }
 }
@@ -156,22 +165,21 @@ function attachOrRefresh(reason) {
       return;
     }
 
-    const host = window.layer();
-    const bounds = host.bounds();
+    const bounds = window.bounds();
     if (!bounds || bounds.length < 4) return;
     const signature = String(bounds);
-    const sameHost = attachedHostLayer && !!host.isEqual_(attachedHostLayer);
-    if (sameHost && signature === attachedBoundsSignature && flakeLayer && flakeReady) return;
+    const sameHost = attachedWindow && !!window.isEqual_(attachedWindow);
+    if (sameHost && signature === attachedBoundsSignature && flakeView && flakeReady) return;
 
     removeFlake();
-    if (flakeLayer) {
+    if (flakeView) {
       note("previous layer still attached; postponing replacement until cleanup succeeds");
       return;
     }
-    attachedHostLayer = host;
+    attachedHostLayer = null;
     attachedWindow = window;
     attachedBoundsSignature = signature;
-    makeFlake(host, bounds);
+    makeFlake(window, bounds);
     loggedStart = true;
   } catch (error) {
     note("attach failed safely: " + String(error));
