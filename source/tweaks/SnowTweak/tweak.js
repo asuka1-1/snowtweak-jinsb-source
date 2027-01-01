@@ -1,4 +1,4 @@
-// SnowTweak — multi-flake keyframe snowfall prototype for Jinsb (proto.12 strict host ordering).
+// SnowTweak — multi-flake keyframe snowfall prototype for Jinsb (proto.13 strict host ordering).
 // This branch creates a small fixed set of UIImageViews, each with one looping CAKeyframeAnimation.
 // No CAEmitterLayer, JS per-frame loop, custom Objective-C subclass, or dylib.
 
@@ -34,7 +34,7 @@ function findHomeScreenHost() {
   let selectedProtectedChildren = [];
   const inventory = [];
 
-  // proto.12: keep the existing visibility/key-window gates, but require
+  // proto.13: keep the existing visibility/key-window gates, but require
   // every icon list and the dock (when present) to resolve unambiguously.
   for (let rootIndex = 0; rootIndex < roots.length; rootIndex++) {
     const root = roots[rootIndex];
@@ -201,11 +201,12 @@ function findHomeScreenHost() {
         try { if (subviews[j].isEqual_(protectedChildren[i])) { found = j; break; } } catch (_) {}
       }
       protectedIndices.push(found);
-      if (found <= insertIndex) orderingValid = false;
+      if (found < 0 || found < insertIndex) orderingValid = false;
     }
     if (!orderingValid) {
       inventory.push("candidate#" + rootIndex + " rejected=protected-child-order-invalid"
-        + " insertIndex=" + insertIndex + " protectedIndices=[" + protectedIndices.join(",") + "]");
+        + " insertIndex=" + insertIndex + " protectedIndices=[" + protectedIndices.join(",") + "]"
+        + " targetPaths=[" + targetDiagnostics.join(" || ") + "]");
       continue;
     }
 
