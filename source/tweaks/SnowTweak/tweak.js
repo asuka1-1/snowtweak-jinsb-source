@@ -586,10 +586,541 @@ function stopGlassDiagnostics() {
   }
 }
 
+// ===== BEGIN PROBE2 v5 (read-only diagnostics; installed by apply_probe2_v5.js) =====
+// Probe 2 — read-only sibling-order sampler.
+// Deliberately installs NO lifecycle hooks.
+//
+// Revision (minimal, against the original 230-line file):
+//   1. generation guard  — any stale timer closure is permanently dead
+//   2. cancel handle normalization — function OR { cancel() }
+//   3. cancel failure keeps the handle (never dropped early)
+//   4. same() = strict reference equality + pointer identity fallback
+//   5. three-part identity self-test, run once, fatal on failure
+//   6. structure-only signature; full description printed only on change
+//   7. full-screen candidate requires origin (0,0) AND screen size
+//   8. device.width/height unit sanity (never silently trusted)
+//   9. read-only: no hooks, no view/layer/animation/frame/alpha writes
+//
+// v3 (two-item minimal pass, no new hooks, no new behaviour):
+//   A. signature now carries the parent's stable pointer identity and the
+//      sibling pointer order, so a container moving 6 -> 0 must be visible
+//      even when counts and indices happen to coincide.
+//   B. device.size accepts portrait AND landscape point values; pixel values
+//      stay out-of-range; an undecidable unit skips the full-screen scan.
+//
+// v4 (one-item minimal pass): pointer completeness is now a hard requirement.
+//   A missing parent pointer, or a missing pointer on ANY sibling, is a fatal
+//   identity fault: the sample is abandoned with
+//   "PROBE2 FAILED identity-pointer-incomplete" and sampling stops. There is no
+//   longer an order=na fallback that would silently downgrade the signature
+//   and hide a real sibling reorder.
+//
+// v5 (one-item minimal pass): a failed parent.subviews() read is also fatal.
+//   Without the sibling list the order vector cannot be verified, so the sample
+//   is abandoned with "PROBE2 FAILED sibling-order-unreadable" (carrying
+//   parentIndex and the exception text) instead of reporting a plain
+//   changed=0/1 that would claim a comparison that never happened.
+
+const probe2 = (function () {
+  let active = false;
+  let cancelHandles = [];
+  let sampleCount = 0;
+  let lastSignature = "";
+  let generation = 0;
+  let selfTestState = 0; // 0 = pending, 1 = passed, 2 = failed
+
+  const MAX_SAMPLES = 30;
+
+  // Sanity window for POINT sizes on an iPhone-class screen
+  // (e.g. 402 x 874 portrait, 874 x 402 landscape).
+  // Orientation-independent: compare the short side and the long side, so both
+  // portrait and landscape point values are accepted.
+  // A pixel-space value (1206 x 2622) has short side 1206 > short max, so it is
+  // reported as out-of-range and never used.
+  const UNITS_SHORT_MIN = 280;
+  const UNITS_SHORT_MAX = 620;
+  const UNITS_LONG_MIN = 480;
+  const UNITS_LONG_MAX = 1150;
+
+  function safe(label, fn) {
+    try { return label + "=" + String(fn()); }
+    catch (e) { return label + "=ERROR(" + String(e) + ")"; }
+  }
+
+  // ---- read-only pointer identity -------------------------------------
+  // UIView descriptions look like "<UIImageView: 0x1000076d016c280; ...>".
+  // The first 0x token is the object itself; that string is stable for a
+  // given object and is a usable identity key when isEqual_ is unavailable.
+  function pointerOf(view) {
+    try {
+      const s = String(view);
+      const m = /0x[0-9a-fA-F]+/.exec(s);
+      return m ? m[0].toLowerCase() : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  // One resolver per sample: each proxy is formatted at most once, so the
+  // sibling x flake cross-product does not explode into thousands of
+  // description calls.
+  function makePointerResolver() {
+    const cache = new Map();
+    return function resolve(view) {
+      if (!view) return "";
+      try {
+        if (cache.has(view)) return cache.get(view);
+        const ptr = pointerOf(view);
+        cache.set(view, ptr);
+        return ptr;
+      } catch (_) {
+        return "";
+      }
+    };
+  }
+
+  let resolvePointer = pointerOf;
+
+  function same(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    try { if (a.isEqual_(b)) return true; } catch (_) {}
+    const pa = resolvePointer(a);
+    const pb = resolvePointer(b);
+    return !!pa && !!pb && pa === pb;
+  }
+
+  function frameOf(view) {
+    try {
+      const f = view.frame();
+      if (f && f.length >= 4)
+        return [Number(f[0]), Number(f[1]), Number(f[2]), Number(f[3])];
+    } catch (_) {}
+    return null;
+  }
+
+  // Raw device values, a units verdict, and the point-size pairs that count as
+  // "full screen" (portrait first, landscape second, both only when sane).
+  // Never guesses: if the verdict is not "ok" the caller must skip the scan.
+  function deviceSize() {
+    const a = Number(device.width);
+    const b = Number(device.height);
+    const finite = isFinite(a) && isFinite(b) && a > 0 && b > 0;
+    const shortSide = finite ? Math.min(a, b) : 0;
+    const longSide = finite ? Math.max(a, b) : 0;
+    const sane = finite
+      && shortSide >= UNITS_SHORT_MIN && shortSide <= UNITS_SHORT_MAX
+      && longSide >= UNITS_LONG_MIN && longSide <= UNITS_LONG_MAX;
+
+    const units = sane ? "ok" : (finite ? "out-of-range" : "unavailable");
+    const pairs = sane ? [[shortSide, longSide], [longSide, shortSide]] : [];
+
+    return { a: a, b: b, finite: finite, units: units, pairs: pairs };
+  }
+
+  // A full-screen sibling must sit at the origin AND match one of the accepted
+  // size pairs, so a paged-off sibling of identical size is not counted.
+  function matchesScreen(f, pairs) {
+    if (!f) return false;
+    if (Math.abs(f[0]) > 1 || Math.abs(f[1]) > 1) return false;
+    for (let i = 0; i < pairs.length; i++) {
+      if (Math.abs(f[2] - pairs[i][0]) <= 2
+          && Math.abs(f[3] - pairs[i][1]) <= 2) return true;
+    }
+    return false;
+  }
+
+  function describe(view, index) {
+    const f = frameOf(view);
+    return index + ":" + safe("object", () => String(view))
+      + "@frame=" + (f ? f.join(",") : "unavailable")
+      + "," + safe("hidden", () => view.isHidden())
+      + "," + safe("alpha", () => view.alpha());
+  }
+
+  // ---- identity self-test (three independent groups) -------------------
+  // A same(a, a) check proves nothing: both arguments are the same proxy.
+  // These three checks exercise *separate* bridge calls that must still
+  // resolve to the same / different underlying objects.
+  function runIdentitySelfTest(liveFlakes, records, sig) {
+    const first = liveFlakes[0];
+    let parent = null;
+    try { parent = first.superview(); } catch (_) {}
+
+    const parts = [];
+    let ok = true;
+
+    // (1) same object reached through a different bridge path
+    let roundTrip = -1;
+    if (parent) {
+      let sibs = [];
+      try { sibs = parent.subviews(); } catch (_) {}
+      for (let i = 0; i < sibs.length; i++) {
+        if (same(first, sibs[i])) { roundTrip = i; break; }
+      }
+    }
+    const checkCrossPath = roundTrip >= 0;
+    parts.push("crossPathSame=" + checkCrossPath + "(index=" + roundTrip + ")");
+    if (!checkCrossPath) ok = false;
+
+    // (2) two different flakes must not compare equal
+    if (liveFlakes.length >= 2) {
+      const checkDistinct = !same(liveFlakes[0], liveFlakes[1]);
+      parts.push("distinctFlakes=" + checkDistinct);
+      if (!checkDistinct) ok = false;
+    } else {
+      parts.push("distinctFlakes=skipped(single-flake)");
+    }
+
+    // (3) two independent superview() calls must be the same object
+    let p1 = null;
+    let p2 = null;
+    try { p1 = first.superview(); } catch (_) {}
+    try { p2 = first.superview(); } catch (_) {}
+    const checkStable = !!(p1 && p2 && same(p1, p2));
+    parts.push("stableSuperview=" + checkStable);
+    if (!checkStable) ok = false;
+
+    records.push("IDENTITY_SELFTEST_BEGIN");
+    records.push(parts.join(","));
+    records.push("IDENTITY_SELFTEST_END ok=" + ok);
+    return ok;
+  }
+
+  // ---- sampling -------------------------------------------------------
+  function sample() {
+    const records = [];
+    const sig = [];
+    const liveFlakes = [];
+
+    resolvePointer = makePointerResolver();
+
+    for (let i = 0; i < flakeViews.length; i++) {
+      try {
+        if (flakeViews[i] && flakeViews[i].superview())
+          liveFlakes.push(flakeViews[i]);
+      } catch (_) {}
+    }
+
+    const size = deviceSize();
+    const unitsLabel = size.units;
+
+    records.push("flakes=" + liveFlakes.length + "/" + flakeViews.length
+      + ",devicePoints=" + safe("width", () => device.width)
+      + "x" + safe("height", () => device.height)
+      + ",deviceUnits=" + unitsLabel
+      + ",screenPairs=" + (size.pairs.length
+        ? size.pairs.map(function (pr) { return pr[0] + "x" + pr[1]; }).join("|")
+        : "none"));
+
+    sig.push("flakes=" + liveFlakes.length + "/" + flakeViews.length);
+    sig.push("units=" + unitsLabel);
+
+    if (!liveFlakes.length) {
+      records.push("no-attached-flakes");
+      sig.push("no-attached");
+      return { sig: sig.join(","), detail: records.join("\n"), fatal: false };
+    }
+
+    if (selfTestState === 0) {
+      const passed = runIdentitySelfTest(liveFlakes, records, sig);
+      selfTestState = passed ? 1 : 2;
+      if (!passed) {
+        return {
+          sig: "identity-selftest-failed",
+          detail: records.join("\n"),
+          fatal: true
+        };
+      }
+    }
+
+    // 身份自检状态是稳定字段，必须每次都在签名里，否则自检通过的那一采样
+    // 会与后续采样产生一次假 changed=1。
+    sig.push("identity=" + (selfTestState === 1 ? "ok" : "failed"));
+
+    const parents = [];
+
+    for (let i = 0; i < liveFlakes.length; i++) {
+      let p = null;
+      try { p = liveFlakes[i].superview(); } catch (_) {}
+
+      let known = false;
+      for (let j = 0; j < parents.length; j++)
+        if (same(parents[j], p)) known = true;
+
+      if (p && !known) parents.push(p);
+    }
+
+    records.push("distinctFlakeParents=" + parents.length);
+    sig.push("parents=" + parents.length);
+
+    for (let p = 0; p < parents.length; p++) {
+      const parent = parents[p];
+      let siblings = [];
+
+      try {
+        siblings = parent.subviews();
+      } catch (e) {
+        // A failed sibling read means the order vector cannot be verified at
+        // all. Continuing would emit a plain changed=0/1 that claims structure
+        // was compared when it never was, so this sample is abandoned.
+        records.push("SIBLING_ORDER_UNREADABLE parentIndex=" + p
+          + " error=" + String(e)
+          + " siblingCount=unknown"
+          + " parentObject=" + safe("object", () => String(parent)));
+        return {
+          sig: "sibling-order-unreadable",
+          detail: records.join("\n"),
+          fatal: true,
+          reason: "sibling-order-unreadable"
+        };
+      }
+
+      const parentFrame = frameOf(parent);
+
+      records.push("PARENT#" + p + " "
+        + safe("object", () => String(parent))
+        + ",frame=" + (parentFrame ? parentFrame.join(",") : "unavailable")
+        + ",siblingCount=" + siblings.length);
+
+      const flakeIdx = [];
+
+      for (let f = 0; f < liveFlakes.length; f++) {
+        if (!same(liveFlakes[f].superview(), parent)) continue;
+
+        let index = -1;
+        for (let j = 0; j < siblings.length; j++) {
+          if (same(siblings[j], liveFlakes[f])) {
+            index = j;
+            break;
+          }
+        }
+
+        flakeIdx.push(index);
+        records.push("FLAKE#" + f
+          + " siblingIndex=" + index + "/" + siblings.length);
+      }
+
+      const fullScreen = [];
+
+      if (size.units === "ok") {
+        for (let j = 0; j < siblings.length; j++) {
+          if (matchesScreen(frameOf(siblings[j]), size.pairs))
+            fullScreen.push(j);
+        }
+        records.push("FULLSCREEN_SIBLING_INDICES=["
+          + fullScreen.join(",") + "]");
+      } else {
+        records.push("FULLSCREEN_SIBLING_INDICES=skipped(device-units="
+          + unitsLabel + ")");
+      }
+
+      // ---- structural signature ---------------------------------------
+      // Only stable fields: the parent's pointer identity, the sibling pointer
+      // order, the sibling count, the flake indices and the full-screen
+      // candidate indices. Full String(view), frame, alpha, hidden and any
+      // page index are dynamic and stay out of the signature.
+      //
+      // Pointer completeness is mandatory. A missing pointer makes the order
+      // vector unverifiable, so the sample is abandoned instead of being
+      // downgraded to a placeholder that could hide a real reorder.
+      const parentPtr = resolvePointer(parent);
+
+      if (!parentPtr) {
+        records.push("IDENTITY_POINTER_INCOMPLETE reason=parent"
+          + " parentIndex=" + p
+          + " siblingCount=" + siblings.length);
+        return {
+          sig: "identity-pointer-incomplete",
+          detail: records.join("\n"),
+          fatal: true,
+          reason: "identity-pointer-incomplete"
+        };
+      }
+
+      const seq = [];
+      let missingSibling = -1;
+
+      for (let j = 0; j < siblings.length; j++) {
+        const sPtr = resolvePointer(siblings[j]);
+        if (!sPtr && missingSibling < 0) missingSibling = j;
+        seq.push(sPtr);
+      }
+
+      if (missingSibling >= 0) {
+        records.push("IDENTITY_POINTER_INCOMPLETE reason=sibling"
+          + " missingIndex=" + missingSibling
+          + " parentIndex=" + p
+          + " siblingCount=" + siblings.length);
+        return {
+          sig: "identity-pointer-incomplete",
+          detail: records.join("\n"),
+          fatal: true,
+          reason: "identity-pointer-incomplete"
+        };
+      }
+
+      sig.push("p" + p + ":id=" + parentPtr);
+      sig.push("p" + p + ":n=" + siblings.length);
+      sig.push("p" + p + ":order=" + seq.join("/"));
+      sig.push("p" + p + ":flake=" + flakeIdx.join("/"));
+      sig.push("p" + p + ":fs=" + fullScreen.join("/"));
+
+      // Include every sibling, up to 40.
+      const siblingLines = [];
+
+      for (let j = 0; j < siblings.length && j < 40; j++)
+        siblingLines.push(describe(siblings[j], j));
+
+      records.push("SIBLINGS_BEGIN\n"
+        + siblingLines.join("\n") + "\nSIBLINGS_END");
+
+      // Inspect children of each full-screen candidate.
+      for (let k = 0; k < fullScreen.length && k < 8; k++) {
+        const idx = fullScreen[k];
+        const candidate = siblings[idx];
+
+        let children = [];
+        try { children = candidate.subviews(); } catch (_) {}
+
+        const childLines = [];
+
+        for (let c = 0; c < children.length && c < 20; c++)
+          childLines.push(describe(children[c], c));
+
+        records.push("FULLSCREEN_CANDIDATE#" + idx
+          + " childrenCount=" + children.length
+          + "\nCHILDREN_BEGIN\n"
+          + childLines.join("\n")
+          + "\nCHILDREN_END");
+      }
+    }
+
+    return { sig: sig.join(","), detail: records.join("\n"), fatal: false };
+  }
+
+  // ---- driver ---------------------------------------------------------
+  function tick(myGen) {
+    if (!active || myGen !== generation) return;
+
+    sampleCount++;
+
+    let result = null;
+
+    try {
+      result = sample();
+    } catch (e) {
+      result = { sig: "sample-error", detail: "sample-error=" + String(e), fatal: false };
+    }
+
+    if (result.fatal) {
+      stop();
+      try {
+        note("PROBE2 FAILED " + (result.reason || "identity-selftest-failed")
+          + " sample=" + sampleCount + " gen=" + generation
+          + "\n" + result.detail);
+      } catch (_) {}
+      return;
+    }
+
+    if (result.sig !== lastSignature) {
+      lastSignature = result.sig;
+
+      try {
+        note("PROBE2 sample=" + sampleCount
+          + " changed=1\n" + result.detail);
+      } catch (_) {}
+    } else {
+      try {
+        note("PROBE2 sample=" + sampleCount + " changed=0");
+      } catch (_) {}
+    }
+
+    if (sampleCount >= MAX_SAMPLES) stop();
+  }
+
+  function normalizeCancel(handle) {
+    if (typeof handle === "function") return handle;
+    if (handle && typeof handle.cancel === "function") {
+      return function () { handle.cancel(); };
+    }
+    return null;
+  }
+
+  function start() {
+    if (active) return;
+
+    generation++;
+    const myGen = generation;
+
+    active = true;
+    sampleCount = 0;
+    lastSignature = "";
+    selfTestState = 0;
+
+    try {
+      const handle = every(2, function () { tick(myGen); });
+      const cancel = normalizeCancel(handle);
+
+      if (cancel) {
+        cancelHandles.push(cancel);
+        try {
+          note("PROBE2 timer-started gen=" + myGen
+            + " handleKind=" + (typeof handle === "function"
+              ? "function" : "object.cancel")
+            + " pending=" + cancelHandles.length);
+        } catch (_) {}
+      } else {
+        active = false;
+        try {
+          note("PROBE2 timer-start-failed: unsupported cancel handle kind="
+            + typeof handle + " gen=" + myGen);
+        } catch (_) {}
+      }
+    } catch (e) {
+      active = false;
+      try {
+        note("PROBE2 timer-start-failed: " + String(e) + " gen=" + myGen);
+      } catch (_) {}
+    }
+  }
+
+  function stop() {
+    active = false;
+    generation++; // any outstanding closure is dead from here on
+
+    const pending = cancelHandles;
+    cancelHandles = [];
+
+    for (let i = 0; i < pending.length; i++) {
+      try {
+        pending[i]();
+      } catch (e) {
+        cancelHandles.push(pending[i]); // never drop a handle on failure
+        try {
+          note("PROBE2 timer-cancel-error: " + String(e) + "; handle kept");
+        } catch (_) {}
+      }
+    }
+
+    try {
+      note("PROBE2 stop() gen=" + generation
+        + " keptHandles=" + cancelHandles.length);
+    } catch (_) {}
+  }
+
+  return { start: start, stop: stop };
+})();
+// ===== END PROBE2 v5 =====
+
 function startPrototype() {
   running = true;
   startGlassDiagnostics();
   attachOrRefresh("start");
+  // Probe 2 (read-only): start the sibling-order sampler once the host is attached.
+  try { probe2.start(); } catch (e) {
+    try { note("PROBE2 start isolated error: " + String(e)); } catch (_) {}
+  }
   if (!windowWatcher) {
     watcherAttempts = 0;
     note("bounded host watcher started; interval=2s maxSamples=" + MAX_WATCHER_ATTEMPTS);
@@ -617,6 +1148,10 @@ function startPrototype() {
 function stopPrototype() {
   running = false;
   stopGlassDiagnostics();
+  // Probe 2 (read-only): stop the sampler before any host cleanup runs.
+  try { probe2.stop(); } catch (e) {
+    try { note("PROBE2 stop isolated error: " + String(e)); } catch (_) {}
+  }
   if (windowWatcher) {
     windowWatcher();
     windowWatcher = null;
