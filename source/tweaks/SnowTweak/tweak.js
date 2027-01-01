@@ -1,4 +1,4 @@
-// SnowTweak — single-flake keyframe proof of concept for Jinsb (proto.6 lifecycle cleanup).
+// SnowTweak — single-flake keyframe proof of concept for Jinsb (proto.7 bounded watcher diagnostics).
 // This branch deliberately creates ONE CALayer and ONE CAKeyframeAnimation.
 // No CAEmitterLayer, JS per-frame loop, custom Objective-C subclass, or dylib.
 
@@ -14,6 +14,8 @@ let running = true;
 let loggedStart = false;
 let loggedWindowInventory = false;
 let loggedNoEligibleWindow = false;
+let watcherAttempts = 0;
+const MAX_WATCHER_ATTEMPTS = 20;
 
 function note(message) {
   try { log("[SnowTweak][KeyframeProto] " + message); } catch (_) {}
@@ -331,7 +333,28 @@ function attachOrRefresh(reason) {
 function startPrototype() {
   running = true;
   attachOrRefresh("start");
-  if (!windowWatcher) windowWatcher = every(2, () => attachOrRefresh("watcher"));
+  if (!windowWatcher) {
+    watcherAttempts = 0;
+    note("bounded host watcher started; interval=2s maxSamples=" + MAX_WATCHER_ATTEMPTS);
+    windowWatcher = every(2, () => {
+      watcherAttempts++;
+      loggedWindowInventory = false;
+      loggedNoEligibleWindow = false;
+      note("watcher sample " + watcherAttempts + "/" + MAX_WATCHER_ATTEMPTS);
+      attachOrRefresh("watcher");
+      if (flakeReady) {
+        const cancel = windowWatcher;
+        windowWatcher = null;
+        if (cancel) cancel();
+        note("watcher stopped: eligible host and flake attached");
+      } else if (watcherAttempts >= MAX_WATCHER_ATTEMPTS) {
+        const cancel = windowWatcher;
+        windowWatcher = null;
+        if (cancel) cancel();
+        note("watcher exhausted after " + watcherAttempts + " samples; no host accepted, no fallback used");
+      }
+    });
+  }
 }
 
 function stopPrototype() {
