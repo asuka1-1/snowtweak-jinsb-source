@@ -1,4 +1,4 @@
-# SnowTweak — Keyframe Prototype 0.1.0-proto.8
+# SnowTweak — Keyframe Prototype 0.1.0-proto.12
 
 This is an isolated proof-of-concept branch. It does not replace or modify the existing alpha branches or the default branch.
 
@@ -85,3 +85,14 @@ proto.11 is based on the device-confirmed proto.10 behavior: six white UIImageVi
 A bounded read-only sampler runs every two seconds for at most 30 samples (60 seconds). It records UIWindow inventory and window levels; exact-class matches for SBFloatingDockPlatterView and SBFolderView; each target's ancestor chain, frame/bounds, visibility, alpha, backing-layer zPosition, sibling index and bounded sibling descriptions; plus the same information for SBRootFolderView and the six snowflake views. It emits a new snapshot only when the hierarchy signature changes. Turning the tweak off cancels the sampler.
 
 The goal is to capture the Home Screen and an opened folder while the same diagnostic window is active, then determine whether the glass platter/folder content and snowfall share a UIWindow and how their view ancestry relates. These are runtime observations, not assumptions based on class names. Exact-class views(...) discovery may return zero if the target class is not exposed by the current SpringBoard/Jinsb runtime. No placement experiment or glass effect is attempted in proto.11. This remains an experimental diagnostic package and is not yet device-verified.
+
+
+## proto.12 — fail-closed host ordering
+
+proto.12 is based on the proto.11 branch and preserves the six white UIImageViews, their positions, subtle horizontal drift, per-flake durations, and looping CAKeyframeAnimation values from the proto.10 device-confirmed baseline.
+
+Host acceptance is stricter: every iconListViews entry must resolve through its ancestor chain to a direct child of the selected SBRootFolderView; if a Dock view exists, it must resolve too. Any missing or ambiguous protected target rejects the host instead of attaching snow.
+
+Immediately after each flake is inserted, the script re-reads the root's direct subviews and verifies that the new snow view is at the intended insertion index and that every protected icon/Dock container remains above it in sibling order. Any failed check aborts creation and removes all flakes. This is a fail-closed ordering check, not a claim that private SpringBoard view hierarchies are stable or that Liquid Glass compositing is solved.
+
+The proto.11 read-only hierarchy sampler is removed to avoid generating large diagnostic logs. New concise records are emitted as `SAFE_HOST_ORDER` and `SNOW_ORDER_VERIFIED`. This source revision has not yet been device-tested.
