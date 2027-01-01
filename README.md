@@ -122,6 +122,27 @@ The same audit also confirms that `makeFlakes()`, `attachOrRefresh()`,
 unchanged, and that `startPrototype()` / `stopPrototype()` differ only by the
 appended call sites.
 
+## History — proto.17 P0 revision 6
+
+v6 closes one hole v5 left open in its own accounting. `chargeScan()` began with
+`if (!scanKind) return;`, so a `readChildren()` call with no kind read the container
+for free, and `scanCapFor()` answered any unrecognised string with `MAX_TICKS`,
+i.e. an unknown kind silently borrowed the parent budget. Neither path is reachable
+from the four call sites, but both contradicted the stated invariant.
+
+The kind is now a closed set — `SCAN_CAP = { parent, candidate, shape, vis }` — and
+`scanCapFor()` refuses anything else: `undefined`, `null`, `""`, a misspelt name, a
+wrong-case name and any non-string each throw before a ledger is touched and before
+`view` is inspected, so the object is never read. The failure carries
+`proto17ScanKind`, and `tick()` reports it as `FAILED scan-kind … where=
+readChildren(scanKind) object=…` and stops the window through a new `scan-kind`
+reason, distinct from `scan-overrun`. `SCAN_CAP` is looked up with
+`hasOwnProperty`, so there is no default and no fallback budget left to borrow.
+
+The four call sites, every cap, the 128-read per-tick budget, the 256-child list
+cap and the read-only promise are unchanged; a healthy window still reports
+`scans=candN/12,shapeN/90,visN/12` and never reaches the new branch.
+
 ## History — proto.17 P0 revision 5
 
 v5 fixes the accounting, not the observation. v4 had one 12-scan counter and called
@@ -137,7 +158,9 @@ and a **visibility** resolution (12). The parent's own sibling list is a fourth,
 separate ledger at exactly one per tick. `readChildren(view, where, kind)` charges
 the ledger before the bridge call, so a read without a kind is impossible; the call
 sites gate on the ledger first, and a spent ledger refuses the read and reports the
-verdict as UNKNOWN instead of scanning anyway. Every tick line prints
+verdict as UNKNOWN instead of scanning anyway. *(Revision 6 corrects this
+description: in v5 an unkinded read returned early and read the list uncharged, so
+"impossible" was wrong until v6 made the kind a closed set.)* Every tick line prints
 `scans=candN/12,shapeN/90,visN/12` and `stop()` prints all four counters with their
 caps plus `candExhausted` / `shapeExhausted` / `visExhausted`.
 

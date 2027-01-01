@@ -1206,7 +1206,10 @@ const probe2 = (function () {
 //              child-list read can happen off the books; an empty ledger degrades
 //              the verdict to UNKNOWN instead of reading anyway. The parent's own
 //              sibling list is a fourth, separate read: exactly one per tick, so
-//              MAX_TICKS bounds it by construction.
+//              MAX_TICKS bounds it by construction. The kind is a closed set -- a
+//              missing, empty, null, undefined or misspelt kind is refused before
+//              any read rather than charged to a fallback cap, and a read past a
+//              spent cap is refused the same way.
 const proto17 = (function () {
   let active = false;
   let cancelHandles = [];
@@ -1389,19 +1392,49 @@ const proto17 = (function () {
     return "ok";
   }
 
+  // The scan kinds are a closed set. There is no default budget: a read whose kind
+  // is missing, empty, null, undefined or misspelt is a code defect, and it is
+  // refused before any bridge call instead of being charged to some fallback cap.
+  // (v5 let an unkinded read return early here without touching a ledger, and it
+  // treated any unrecognised string as the parent cap.)
+  const SCAN_CAP = {
+    parent: MAX_TICKS,
+    candidate: SCAN_CANDIDATE_MAX,
+    shape: SCAN_SHAPE_MAX,
+    vis: SCAN_VIS_MAX
+  };
+
+  function describeKind(scanKind) {
+    if (scanKind === undefined) return "undefined";
+    if (scanKind === null) return "null";
+    if (typeof scanKind === "string") return '"' + scanKind + '"';
+    return typeof scanKind + ":" + String(scanKind);
+  }
+
+  function scanKindFailure(detail) {
+    const err = new Error("scan-kind " + detail);
+    err.proto17Where = "readChildren(scanKind)";
+    err.proto17Object = detail;
+    err.proto17ScanKind = true;
+    return err;
+  }
+
   function scanCapFor(scanKind) {
-    if (scanKind === "candidate") return SCAN_CANDIDATE_MAX;
-    if (scanKind === "shape") return SCAN_SHAPE_MAX;
-    if (scanKind === "vis") return SCAN_VIS_MAX;
-    return MAX_TICKS; // parent: one per tick
+    if (typeof scanKind !== "string" || scanKind === "") {
+      throw scanKindFailure("missing kind=" + describeKind(scanKind));
+    }
+    if (!Object.prototype.hasOwnProperty.call(SCAN_CAP, scanKind)) {
+      throw scanKindFailure("unknown kind=" + describeKind(scanKind));
+    }
+    return SCAN_CAP[scanKind];
   }
 
   // Every container child-list read declares its kind and is charged before the
-  // bridge call. Call sites gate on the ledger first, so reaching the cap here is
-  // a code defect rather than a device condition: it is reported and stops the
-  // window instead of reading past a declared budget.
+  // bridge call. The kind check comes first, so an unkinded read throws before
+  // `view` is even inspected, let alone read. Call sites gate on the ledger first,
+  // so reaching a cap here is a code defect rather than a device condition: it is
+  // reported and stops the window instead of reading past a declared budget.
   function chargeScan(scanKind, base) {
-    if (!scanKind) return;
     const cap = scanCapFor(scanKind);
     if (scanLedger[scanKind] >= cap) {
       const err = new Error(base + ": scan-overrun kind=" + scanKind
@@ -2227,6 +2260,14 @@ const proto17 = (function () {
           + " object=" + (thrown.proto17Object || "?")
           + " detail=" + String(thrown));
         stop("identity-unavailable");
+        return;
+      }
+      if (thrown.proto17ScanKind) {
+        note17("FAILED scan-kind tick=" + tickCount + " gen=" + generation
+          + " where=" + (thrown.proto17Where || "?")
+          + " object=" + (thrown.proto17Object || "?")
+          + " detail=" + String(thrown));
+        stop("scan-kind");
         return;
       }
       if (thrown.proto17Scan) {
