@@ -31,6 +31,7 @@ function findHomeScreenHost() {
   let selected = null;
   let selectedBounds = null;
   let selectedInsertIndex = -1;
+  let selectedProtectedChildren = null;
   const inventory = [];
 
   // Diagnostic-only revision: inspect every eligibility gate independently.
@@ -178,11 +179,31 @@ function findHomeScreenHost() {
         + ",chain=" + resolvedDock.chain + (resolvedDock.error ? ",error=" + resolvedDock.error : "") + "}");
     }
 
-    if (iconTargetsResolved === 0 || !dockResolved || insertIndex >= subviews.length) {
-      inventory.push("candidate#" + rootIndex + " rejected=protected-host-ancestor-unresolved"
+    if (iconTargetsResolved !== iconLists.length || !dockResolved || directChildren.length < iconLists.length
+        || insertIndex >= subviews.length) {
+      inventory.push("candidate#" + rootIndex + " rejected=protected-host-order-unresolved"
         + " iconTargetsResolved=" + iconTargetsResolved + "/" + iconLists.length
         + " dockResolved=" + dockResolved
+        + " protectedChildren=" + directChildren.length
         + " targetPaths=[" + targetDiagnostics.join(" || ") + "]");
+      continue;
+    }
+
+    // Fail closed unless every icon list (and the dock, when present) resolves
+    // to a direct child of this exact root. Snow must be inserted behind all
+    // of these protected content containers, not merely the first one found.
+    let allTargetsStillPresent = true;
+    for (let i = 0; i < directChildren.length; i++) {
+      let found = false;
+      for (let j = 0; j < subviews.length; j++) {
+        try {
+          if (subviews[j].isEqual_(directChildren[i])) { found = true; break; }
+        } catch (_) {}
+      }
+      if (!found) { allTargetsStillPresent = false; break; }
+    }
+    if (!allTargetsStillPresent) {
+      inventory.push("candidate#" + rootIndex + " rejected=protected-child-not-in-root-subviews");
       continue;
     }
 
@@ -221,6 +242,13 @@ function findHomeScreenHost() {
     selected = root;
     selectedBounds = bounds;
     selectedInsertIndex = insertIndex;
+    selectedProtectedChildren = directChildren;
+    note("SAFE_HOST_ORDER candidate=" + rootIndex
+      + " iconListsResolved=" + iconTargetsResolved + "/" + iconLists.length
+      + " dockResolved=" + dockResolved
+      + " protectedChildren=" + directChildren.length
+      + " insertIndex=" + insertIndex
+      + " targetPaths=[" + targetDiagnostics.join(" || ") + "]");
     break;
   }
 
@@ -237,7 +265,12 @@ function findHomeScreenHost() {
     loggedNoEligibleWindow = false;
     note("selected SBRootFolderView; insertion index=" + selectedInsertIndex);
   }
-  return selected ? { view: selected, bounds: selectedBounds, insertIndex: selectedInsertIndex } : null;
+  return selected ? {
+    view: selected,
+    bounds: selectedBounds,
+    insertIndex: selectedInsertIndex,
+    protectedChildren: selectedProtectedChildren
+  } : null;
 }
 function removeFlakes() {
   const viewsToRemove = flakeViews.slice();
@@ -261,7 +294,30 @@ function removeFlakes() {
   flakeReady = false;
 }
 
-function makeFlakes(hostView, hostBounds, insertIndex) {
+function directSubviewIndex(parentView, targetView) {
+  const children = parentView.subviews();
+  for (let i = 0; i < children.length; i++) {
+    try { if (children[i].isEqual_(targetView)) return i; } catch (_) {}
+  }
+  return -1;
+}
+
+function verifySnowBehindProtectedChildren(hostView, snowView, insertIndex, protectedChildren) {
+  const snowIndex = directSubviewIndex(hostView, snowView);
+  if (snowIndex !== insertIndex) {
+    throw new Error("snow-order-invalid:index=" + snowIndex + ",expected=" + insertIndex);
+  }
+  for (let i = 0; i < protectedChildren.length; i++) {
+    const targetIndex = directSubviewIndex(hostView, protectedChildren[i]);
+    if (targetIndex <= snowIndex) {
+      throw new Error("protected-child-not-above-snow:target#" + i
+        + ",index=" + targetIndex + ",snowIndex=" + snowIndex);
+    }
+  }
+  return snowIndex;
+}
+
+function makeFlakes(hostView, hostBounds, insertIndex, protectedChildren) {
   try {
     const image = cls("UIImage").systemImageNamed_("snowflake");
     if (!image) {
@@ -287,6 +343,16 @@ function makeFlakes(hostView, hostBounds, insertIndex) {
       note("CGPoint NSValue unavailable; no views attached");
       return false;
     }
+    if (!protectedChildren || protectedChildren.length === 0) {
+      note("protected icon/dock children unavailable; refusing to attach snow");
+      return false;
+    }
+    for (let i = 0; i < protectedChildren.length; i++) {
+      if (directSubviewIndex(hostView, protectedChildren[i]) < insertIndex) {
+        note("protected child moved before insertion; refusing to attach snow");
+        return false;
+      }
+    }
 
     for (let i = 0; i < FLAKE_COUNT; i++) {
       const x = left + width * FLAKE_X[i];
@@ -311,6 +377,12 @@ function makeFlakes(hostView, hostBounds, insertIndex) {
         view.setBackgroundColor_(cls("UIColor").clearColor());
         view.setAlpha_(0.92);
         hostView.insertSubview_atIndex_(view, insertIndex);
+        const verifiedIndex = verifySnowBehindProtectedChildren(
+          hostView, view, insertIndex, protectedChildren
+        );
+        note("SNOW_ORDER_VERIFIED flake=" + i
+          + " snowIndex=" + verifiedIndex
+          + " protectedChildren=" + protectedChildren.length);
 
         const layer = view.layer();
         if (!layer) throw new Error("UIImageView backing layer unavailable");
@@ -385,7 +457,7 @@ function attachOrRefresh(reason) {
     }
     attachedHostView = rootView;
     attachedBoundsSignature = signature;
-    makeFlakes(rootView, bounds, host.insertIndex);
+    makeFlakes(rootView, bounds, host.insertIndex, host.protectedChildren);
     loggedStart = true;
   } catch (error) {
     note("attach failed safely: " + String(error));
@@ -393,157 +465,8 @@ function attachOrRefresh(reason) {
 }
 
 
-// proto.11: read-only compositor / hierarchy sampler.
-// It does not change view order, geometry, animation, tint, alpha, or window state.
-let glassWatcher = null;
-let glassSamples = 0;
-let lastGlassSignature = "";
-
-function glassSafe(label, fn) {
-  try { return label + "=" + String(fn()); }
-  catch (error) { return label + "=ERROR(" + String(error) + ")"; }
-}
-
-function glassViewChain(label, start, maxDepth) {
-  if (!start) return label + "=nil";
-  const out = [];
-  let current = start;
-  for (let depth = 0; current && depth < maxDepth; depth++) {
-    const fields = [
-      "d" + depth + ":" + String(current),
-      glassSafe("frame", () => current.frame()),
-      glassSafe("bounds", () => current.bounds()),
-      glassSafe("hidden", () => current.isHidden()),
-      glassSafe("alpha", () => current.alpha()),
-      glassSafe("z", () => current.layer().zPosition())
-    ];
-    let parent = null;
-    try { parent = current.superview(); } catch (error) {
-      fields.push("superview=ERROR(" + String(error) + ")");
-    }
-    if (parent) {
-      try {
-        const siblings = parent.subviews();
-        let index = -1;
-        for (let i = 0; i < siblings.length; i++) {
-          try { if (siblings[i].isEqual_(current)) { index = i; break; } } catch (_) {}
-        }
-        fields.push("siblingIndex=" + index + "/" + siblings.length);
-        const siblingBrief = [];
-        for (let i = 0; i < siblings.length && i < 10; i++) {
-          try { siblingBrief.push(i + ":" + String(siblings[i])); } catch (_) {}
-        }
-        fields.push("siblings=[" + siblingBrief.join(" | ") + "]");
-      } catch (error) {
-        fields.push("siblings=ERROR(" + String(error) + ")");
-      }
-    } else {
-      fields.push("superview=nil");
-    }
-    out.push(fields.join(","));
-    current = parent;
-  }
-  let owner = null;
-  try { owner = start.window(); } catch (_) {}
-  if (owner) {
-    out.push("OWNER " + glassWindowSummary(owner));
-  } else {
-    out.push("OWNER window=nil");
-  }
-  return label + "{" + out.join(" <- ") + "}";
-}
-
-function glassWindowSummary(window) {
-  if (!window) return "nil";
-  return [
-    String(window),
-    glassSafe("level", () => window.windowLevel()),
-    glassSafe("hidden", () => window.isHidden()),
-    glassSafe("key", () => window.isKeyWindow()),
-    glassSafe("bounds", () => window.bounds()),
-    glassSafe("subviews", () => window.subviews().length)
-  ].join(",");
-}
-
-function sampleGlassHierarchy() {
-  const records = [];
-  const windows = views("UIWindow");
-  records.push("WINDOWS count=" + windows.length);
-  for (let i = 0; i < windows.length && i < 20; i++) {
-    records.push("WINDOW#" + i + " " + glassWindowSummary(windows[i]));
-    try {
-      const children = windows[i].subviews();
-      const brief = [];
-      for (let j = 0; j < children.length && j < 12; j++) {
-        try { brief.push(j + ":" + String(children[j]) + "@" + String(children[j].frame())); } catch (_) {}
-      }
-      records.push("WINDOW#" + i + " CHILDREN [" + brief.join(" | ") + "]");
-    } catch (error) {
-      records.push("WINDOW#" + i + " CHILDREN_ERROR " + String(error));
-    }
-  }
-
-  const platterViews = views("SBFloatingDockPlatterView");
-  records.push("DOCK_PLATTERS count=" + platterViews.length);
-  for (let i = 0; i < platterViews.length && i < 8; i++) {
-    records.push(glassViewChain("PLATTER#" + i, platterViews[i], 8));
-  }
-
-  const folderViews = views("SBFolderView");
-  records.push("FOLDER_VIEWS count=" + folderViews.length);
-  for (let i = 0; i < folderViews.length && i < 8; i++) {
-    records.push(glassViewChain("FOLDER#" + i, folderViews[i], 8));
-  }
-
-  const roots = views("SBRootFolderView");
-  records.push("ROOT_VIEWS count=" + roots.length);
-  for (let i = 0; i < roots.length && i < 4; i++) {
-    records.push(glassViewChain("ROOT#" + i, roots[i], 7));
-  }
-
-  records.push("SNOW_VIEWS count=" + flakeViews.length);
-  for (let i = 0; i < flakeViews.length && i < 8; i++) {
-    records.push(glassViewChain("SNOW#" + i, flakeViews[i], 8));
-  }
-  return records.join("\n");
-}
-
-function startGlassDiagnostics() {
-  if (glassWatcher) return;
-  glassSamples = 0;
-  lastGlassSignature = "";
-  note("read-only glass hierarchy sampler started; interval=2s maxSamples=30");
-  glassWatcher = every(2, () => {
-    glassSamples++;
-    try {
-      const snapshot = sampleGlassHierarchy();
-      if (snapshot !== lastGlassSignature) {
-        lastGlassSignature = snapshot;
-        note("GLASS_HIERARCHY sample=" + glassSamples + "\n" + snapshot);
-      }
-    } catch (error) {
-      note("GLASS_HIERARCHY sample=" + glassSamples + " failed safely: " + String(error));
-    }
-    if (glassSamples >= 30) {
-      const cancel = glassWatcher;
-      glassWatcher = null;
-      if (cancel) cancel();
-      note("read-only glass hierarchy sampler stopped after 30 samples");
-    }
-  });
-}
-
-function stopGlassDiagnostics() {
-  if (glassWatcher) {
-    const cancel = glassWatcher;
-    glassWatcher = null;
-    cancel();
-  }
-}
-
 function startPrototype() {
   running = true;
-  startGlassDiagnostics();
   attachOrRefresh("start");
   if (!windowWatcher) {
     watcherAttempts = 0;
@@ -571,7 +494,6 @@ function startPrototype() {
 
 function stopPrototype() {
   running = false;
-  stopGlassDiagnostics();
   if (windowWatcher) {
     windowWatcher();
     windowWatcher = null;
