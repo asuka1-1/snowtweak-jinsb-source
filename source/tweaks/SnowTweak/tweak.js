@@ -1,4 +1,4 @@
-// SnowTweak — multi-flake keyframe snowfall prototype for Jinsb (proto.13 strict host ordering).
+// SnowTweak — multi-flake keyframe snowfall prototype for Jinsb (proto.14 read-only compositor diagnostics).
 // This branch creates a small fixed set of UIImageViews, each with one looping CAKeyframeAnimation.
 // No CAEmitterLayer, JS per-frame loop, custom Objective-C subclass, or dylib.
 
@@ -475,7 +475,7 @@ function glassViewChain(label, start, maxDepth) {
         }
         fields.push("siblingIndex=" + index + "/" + siblings.length);
         const siblingBrief = [];
-        for (let i = 0; i < siblings.length && i < 10; i++) {
+        for (let i = 0; i < siblings.length && i < 64; i++) {
           try { siblingBrief.push(i + ":" + String(siblings[i])); } catch (_) {}
         }
         fields.push("siblings=[" + siblingBrief.join(" | ") + "]");
@@ -510,6 +510,59 @@ function glassWindowSummary(window) {
   ].join(",");
 }
 
+function glassDescendants(label, start, maxDepth, maxNodes) {
+  if (!start) return label + "=nil";
+  const out = [];
+  const queue = [{ view: start, depth: 0, path: "root" }];
+  let visited = 0;
+  while (queue.length && visited < maxNodes) {
+    const item = queue.shift();
+    visited++;
+    const view = item.view;
+    let children = [];
+    try { children = view.subviews(); } catch (error) {
+      out.push(item.path + " " + String(view) + " children=ERROR(" + String(error) + ")");
+      continue;
+    }
+    out.push(item.path + " depth=" + item.depth + " " + String(view)
+      + " frame=" + glassSafe("frame", () => view.frame())
+      + " hidden=" + glassSafe("hidden", () => view.isHidden())
+      + " alpha=" + glassSafe("alpha", () => view.alpha())
+      + " z=" + glassSafe("z", () => view.layer().zPosition())
+      + " childCount=" + children.length);
+    if (item.depth < maxDepth) {
+      for (let i = 0; i < children.length && queue.length + visited < maxNodes; i++) {
+        queue.push({ view: children[i], depth: item.depth + 1, path: item.path + "." + i });
+      }
+    }
+  }
+  return label + " visited=" + visited + " [" + out.join(" || ") + "]";
+}
+
+function glassAnimationSummary(index, view) {
+  if (!view) return "ANIMATION#" + index + "=view-nil";
+  try {
+    const layer = view.layer();
+    const animation = layer.animationForKey_("snow-fall-loop");
+    if (!animation) return "ANIMATION#" + index + "=missing";
+    const fields = [
+      "keyPath=" + glassSafe("v", () => animation.keyPath()),
+      "values=" + glassSafe("v", () => animation.values()),
+      "keyTimes=" + glassSafe("v", () => animation.keyTimes()),
+      "duration=" + glassSafe("v", () => animation.duration()),
+      "beginTime=" + glassSafe("v", () => animation.beginTime()),
+      "repeatCount=" + glassSafe("v", () => animation.repeatCount()),
+      "repeatDuration=" + glassSafe("v", () => animation.repeatDuration()),
+      "calculationMode=" + glassSafe("v", () => animation.calculationMode()),
+      "removedOnCompletion=" + glassSafe("v", () => animation.isRemovedOnCompletion()),
+      "fillMode=" + glassSafe("v", () => animation.fillMode())
+    ];
+    return "ANIMATION#" + index + " " + fields.join(",");
+  } catch (error) {
+    return "ANIMATION#" + index + "=ERROR(" + String(error) + ")";
+  }
+}
+
 function sampleGlassHierarchy() {
   const records = [];
   const windows = views("UIWindow");
@@ -519,7 +572,7 @@ function sampleGlassHierarchy() {
     try {
       const children = windows[i].subviews();
       const brief = [];
-      for (let j = 0; j < children.length && j < 12; j++) {
+      for (let j = 0; j < children.length && j < 64; j++) {
         try { brief.push(j + ":" + String(children[j]) + "@" + String(children[j].frame())); } catch (_) {}
       }
       records.push("WINDOW#" + i + " CHILDREN [" + brief.join(" | ") + "]");
@@ -531,7 +584,7 @@ function sampleGlassHierarchy() {
   const platterViews = views("SBFloatingDockPlatterView");
   records.push("DOCK_PLATTERS count=" + platterViews.length);
   for (let i = 0; i < platterViews.length && i < 8; i++) {
-    records.push(glassViewChain("PLATTER#" + i, platterViews[i], 8));
+    records.push(glassViewChain("PLATTER#" + i, platterViews[i], 8));\n    records.push(glassDescendants("PLATTER_TREE#" + i, platterViews[i], 5, 64));
   }
 
   const folderViews = views("SBFolderView");
@@ -548,7 +601,7 @@ function sampleGlassHierarchy() {
 
   records.push("SNOW_VIEWS count=" + flakeViews.length);
   for (let i = 0; i < flakeViews.length && i < 8; i++) {
-    records.push(glassViewChain("SNOW#" + i, flakeViews[i], 8));
+    records.push(glassViewChain("SNOW#" + i, flakeViews[i], 8));\n    records.push(glassAnimationSummary(i, flakeViews[i]));
   }
   return records.join("\n");
 }
@@ -557,7 +610,7 @@ function startGlassDiagnostics() {
   if (glassWatcher) return;
   glassSamples = 0;
   lastGlassSignature = "";
-  note("read-only glass hierarchy sampler started; interval=2s maxSamples=30");
+  note("read-only compositor sampler started; full sibling indices, bounded platter subtree and animation readback; interval=2s maxSamples=30");
   glassWatcher = every(2, () => {
     glassSamples++;
     try {
