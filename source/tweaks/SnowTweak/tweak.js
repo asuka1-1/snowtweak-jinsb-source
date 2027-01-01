@@ -73,9 +73,21 @@ function findHomeScreenHost() {
         } catch (_) {}
       }
       const parentSummary = [];
+      const ancestorChildrenSummary = [];
       let parent = root.superview();
-      for (let depth = 0; parent && depth < 6; depth++) {
-        try { parentSummary.push(String(parent) + "@" + String(parent.frame())); } catch (_) {}
+      for (let depth = 0; parent && depth < 5; depth++) {
+        try {
+          parentSummary.push(String(parent) + "@" + String(parent.frame()));
+          const siblings = parent.subviews();
+          const siblingSummary = [];
+          for (let i = 0; i < siblings.length && i < 12; i++) {
+            try {
+              siblingSummary.push(i + ":" + String(siblings[i]) + "@" + String(siblings[i].frame()));
+            } catch (_) {}
+          }
+          ancestorChildrenSummary.push("depth=" + depth + ",count=" + siblings.length
+            + ",children=[" + siblingSummary.join(" | ") + "]");
+        } catch (_) {}
         parent = parent.superview();
       }
 
@@ -84,7 +96,8 @@ function findHomeScreenHost() {
         + ",subviews=" + subviews.length + ",insertIndex=" + insertIndex
         + ",clips=" + !!root.clipsToBounds()
         + ",children=[" + childSummary.join(" | ") + "]"
-        + ",parents=[" + parentSummary.join(" < ") + "]");
+        + ",parents=[" + parentSummary.join(" < ") + "]"
+        + ",ancestorChildren=[" + ancestorChildrenSummary.join(" || ") + "]");
       selected = root;
       selectedBounds = bounds;
       selectedInsertIndex = insertIndex;
