@@ -1,8 +1,8 @@
 {
   "id": "com.snowtweak.jinsb.keyframe-proto",
   "name": "SnowTweak Keyframe Prototype",
-  "version": "0.1.0-proto.13",
+  "version": "0.1.0-proto.15",
   "author": "SnowTweak Reborn",
   "section": "Appearance",
-  "description": "Six white looping flakes; allows shared direct-child wrappers at the earliest protected insertion index and retains post-insert sibling-order verification."
+  "description": "Six white looping flakes; exact proto.13 snowfall payload, unchanged host gate, insertion order and keyframes."
 }
