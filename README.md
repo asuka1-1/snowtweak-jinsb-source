@@ -1,24 +1,23 @@
-# SnowTweak — Keyframe Prototype 0.1.0-proto.13
+# SnowTweak — Glass Compositor Diagnostics 0.1.0-proto.14
 
-This is an isolated diagnostic/fix branch based on proto.12. It does not modify the default branch or the previously validated proto.10 baseline.
+This isolated branch is based on the working proto.13 snowfall implementation. It is a **read-only diagnostic build**: it does not change the six flakes' host, sibling insertion index, positions, keyframe values, duration, tint, alpha, or lifecycle behavior.
 
-## What changed from proto.12
+## Diagnostic additions
 
-The proto.12 pre-insertion ordering check contained a contradiction: it chose the minimum protected-child index as `insertIndex`, then rejected any protected child whose index was less than or equal to that same minimum. At least one protected child must equal the minimum, so every otherwise-eligible host was rejected.
+- Dumps up to 64 sibling entries rather than truncating at the first 10.
+- Records a bounded descendant tree (depth 5, maximum 64 nodes) for each discovered `SBFloatingDockPlatterView`.
+- Reads each snowflake's installed `snow-fall-loop` animation: keyPath, values, keyTimes, duration, beginTime, repeatCount, repeatDuration, calculationMode, removedOnCompletion, and fillMode.
+- Continues to sample `SBFolderView`, `SBRootFolderView`, platter ancestry, owning windows, and window summaries.
+- Samples every 2 seconds for at most 30 samples; unchanged snapshots are not re-logged.
 
-proto.13 corrects that check. A protected child is valid when its current index is at or after the insertion point; the check still rejects a missing child or one before the insertion point. Multiple logical icon lists and the Dock may legitimately resolve to the same direct wrapper child under `SBRootFolderView`, so duplicate wrapper targets are allowed.
+## Safety and limitations
 
-The diagnostic rejection line now includes `targetPaths` so the resolved wrapper ancestry and child indices can be audited. The post-insertion check remains strict: every protected child must still be present and strictly above each inserted flake in UIKit sibling order.
-
-## Preserved behavior
-
-- Six white, non-interactive snowflake UIImageViews.
-- Same proto.10/proto.12 keyframe values, x/y start distribution, small drift, durations, size, tint, and alpha.
-- Same visible, key-window `SBRootFolderView` host gate.
-- All icon lists must resolve; if a Dock view exists, it must resolve.
-- No CAEmitterLayer, JS per-frame loop, custom Objective-C subclass, or dylib.
-- Cleanup and Jinsb lifecycle behavior retained.
+- No view is reparented, reordered, recolored, resized, or made more/less opaque.
+- No animation is replaced or modified.
+- The platter subtree walk is bounded to avoid unbounded hierarchy traversal.
+- Exact class lookup may return zero if the runtime does not expose a private class through Jinsb's `views()` query.
+- Reading a view tree does not reveal the compositor's private material sampling implementation; it gives us hierarchy and animation evidence to guide the next controlled experiment.
 
 ## Validation status
 
-Static source/package/index consistency is checked after publishing. This branch has not yet been verified on a physical device. Install only this branch's proto.13 package for the next test; do not run multiple packages with the same tweak ID simultaneously.
+Source, package manifest, and repository index are kept in sync. **This branch has not been verified on a physical device.** Keep proto.13 available as the known-good rollback version. Do not install multiple packages with the same tweak ID simultaneously.
