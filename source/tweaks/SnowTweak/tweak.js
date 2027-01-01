@@ -348,7 +348,9 @@ function makeFlakes(hostView, hostBounds, insertIndex) {
       return false;
     }
 
-    whenGone(flakeViews[0], "setHidden:", 1);
+    for (let i = 0; i < flakeViews.length; i++) {
+      whenGone(flakeViews[i], "setHidden:", 1);
+    }
     note("continuous snowfall attached; flakes=" + flakeViews.length
       + ", white UIImageViews, independent keyframes, duration range=8.4-11.3s");
     return true;
