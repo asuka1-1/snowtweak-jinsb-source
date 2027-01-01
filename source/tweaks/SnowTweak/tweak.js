@@ -7,7 +7,7 @@ const FLAKE_SIZE = 16;
 let flakeView = null;
 let flakeAnimationLayer = null;
 let flakeReady = false;
-let attachedWindow = null;
+let attachedHostView = null;
 let attachedBoundsSignature = "";
 let windowWatcher = null;
 let running = true;
@@ -19,52 +19,80 @@ function note(message) {
   try { log("[SnowTweak][KeyframeProto] " + message); } catch (_) {}
 }
 
-function findSpringBoardWindow() {
-  const windows = views("UIWindow");
+function findHomeScreenHost() {
+  const roots = views("SBRootFolderView");
   let selected = null;
-  let selectedLevel = Infinity;
-
-  // Do not infer the Home Screen host from windowLevel alone. SpringBoard
-  // exposes many visible internal windows; only consider its active key
-  // window with a root controller. If that cannot be established, fail closed.
+  let selectedBounds = null;
+  let selectedInsertIndex = -1;
   let inventory = [];
-  for (const window of windows) {
+
+  // Jinsb's bundled Atria source identifies SBRootFolderView as the iOS 17+
+  // Home Screen icon container, including the path checked on iOS 27.2.
+  for (const root of roots) {
     try {
-      if (window.isHidden()) continue;
-      const b = window.bounds();
-      if (!b || b.length < 4 || !(b[2] > 0) || !(b[3] > 0)) continue;
+      if (root.isHidden() || Number(root.alpha()) < 0.01) continue;
+      const bounds = root.bounds();
+      const window = root.window();
+      if (!window || window.isHidden() || !window.isKeyWindow()) continue;
+      if (!bounds || bounds.length < 4 || !(bounds[2] > 0) || !(bounds[3] > 0)) continue;
 
-      const key = !!window.isKeyWindow();
-      const root = window.rootViewController();
-      const hasRoot = !!root;
-      const level = Number(window.windowLevel());
-      inventory.push("key=" + key + ",root=" + hasRoot
-        + ",level=" + level + ",bounds=" + String(b));
-
-      if (!key || !hasRoot) continue;
-      if (Number.isFinite(level) && level < selectedLevel) {
-        selected = window;
-        selectedLevel = level;
+      const iconLists = root.iconListViews();
+      const dock = root.dockView();
+      const subviews = root.subviews();
+      if (!iconLists || iconLists.length === 0 || !subviews) {
+        inventory.push("root candidate lacks iconListViews/subviews");
+        continue;
       }
+
+      // Insert before the earliest icon page or dock child. This preserves
+      // earlier background siblings while keeping snow behind icons and dock.
+      let insertIndex = subviews.length;
+      let matched = 0;
+      const protectedViews = [];
+      for (const iconList of iconLists) protectedViews.push(iconList);
+      if (dock) protectedViews.push(dock);
+
+      for (const protectedView of protectedViews) {
+        for (let i = 0; i < subviews.length; i++) {
+          if (subviews[i].isEqual_(protectedView)) {
+            if (i < insertIndex) insertIndex = i;
+            matched++;
+            break;
+          }
+        }
+      }
+      if (matched === 0 || insertIndex >= subviews.length) {
+        inventory.push("root candidate could not locate icon/dock children in subviews");
+        continue;
+      }
+
+      inventory.push("root=" + String(root) + ",windowKey=true,bounds=" + String(bounds)
+        + ",iconLists=" + iconLists.length + ",dock=" + !!dock
+        + ",subviews=" + subviews.length + ",insertIndex=" + insertIndex
+        + ",clips=" + !!root.clipsToBounds());
+      selected = root;
+      selectedBounds = bounds;
+      selectedInsertIndex = insertIndex;
+      break;
     } catch (error) {
-      inventory.push("candidate-read-error=" + String(error));
+      inventory.push("root candidate error=" + String(error));
     }
   }
 
-  if (!loggedWindowInventory && windows.length > 0) {
-    note("window candidates=" + windows.length + " " + inventory.join(" || "));
+  if (!loggedWindowInventory && roots.length > 0) {
+    note("Home Screen root candidates=" + roots.length + " " + inventory.join(" || "));
     loggedWindowInventory = true;
   }
   if (!selected) {
-    if (!loggedNoEligibleWindow && windows.length > 0) {
-      note("no eligible key window with rootViewController; refusing unsafe fallback");
+    if (!loggedNoEligibleWindow && roots.length > 0) {
+      note("no eligible SBRootFolderView with visible key window and icon children; refusing fallback");
       loggedNoEligibleWindow = true;
     }
   } else {
     loggedNoEligibleWindow = false;
-    note("selected key window with rootViewController; level=" + selectedLevel);
+    note("selected SBRootFolderView; insertion index=" + selectedInsertIndex);
   }
-  return selected;
+  return selected ? { view: selected, bounds: selectedBounds, insertIndex: selectedInsertIndex } : null;
 }
 
 function removeFlake() {
@@ -88,7 +116,7 @@ function removeFlake() {
   }
 }
 
-function makeFlake(window, hostBounds) {
+function makeFlake(hostView, hostBounds, insertIndex) {
   let view = null;
   try {
     const image = cls("UIImage").systemImageNamed_("snowflake");
@@ -109,7 +137,7 @@ function makeFlake(window, hostBounds) {
     const height = Number(hostBounds[3]);
     if (!(width > 0) || !(height > 0)) return false;
 
-    // UIWindow subviews use the window's point coordinate space.
+    // SBRootFolderView subviews use the root view's point coordinate space.
     const x0 = left + width * 0.50;
     const x1 = x0 + 10;
     const y0 = top - FLAKE_SIZE;
@@ -133,7 +161,9 @@ function makeFlake(window, hostBounds) {
     view.setOpaque_(false);
     view.setBackgroundColor_(cls("UIColor").clearColor());
     view.setAlpha_(0.92);
-    window.addSubview_(view);
+    // Keep snow behind icon pages and dock; elevated zPosition would defeat
+    // the UIKit subview order, so leave the backing layer at its default z=0.
+    hostView.insertSubview_atIndex_(view, insertIndex);
 
     const layer = view.layer();
     if (!layer) {
@@ -143,7 +173,6 @@ function makeFlake(window, hostBounds) {
     }
     flakeAnimationLayer = layer;
     layer.setName_(FLAKE_NAME);
-    layer.setZPosition_(10000);
     layer.setMasksToBounds_(false);
 
     // CGPoint values are copied across the bridge as NSValue instances.
@@ -185,17 +214,18 @@ function makeFlake(window, hostBounds) {
 function attachOrRefresh(reason) {
   if (!running) return;
   try {
-    const window = findSpringBoardWindow();
-    if (!window) {
-      if (!loggedStart) note("no visible non-empty SpringBoard window yet");
+    const host = findHomeScreenHost();
+    if (!host) {
+      if (!loggedStart) note("no eligible Home Screen root view yet");
       loggedStart = true;
       return;
     }
 
-    const bounds = window.bounds();
+    const rootView = host.view;
+    const bounds = host.bounds;
     if (!bounds || bounds.length < 4) return;
-    const signature = String(bounds);
-    const sameHost = attachedWindow && !!window.isEqual_(attachedWindow);
+    const signature = String(bounds) + "|index=" + host.insertIndex;
+    const sameHost = attachedHostView && !!rootView.isEqual_(attachedHostView);
     if (sameHost && signature === attachedBoundsSignature && flakeView && flakeReady) return;
 
     removeFlake();
@@ -203,9 +233,9 @@ function attachOrRefresh(reason) {
       note("previous layer still attached; postponing replacement until cleanup succeeds");
       return;
     }
-    attachedWindow = window;
+    attachedHostView = rootView;
     attachedBoundsSignature = signature;
-    makeFlake(window, bounds);
+    makeFlake(rootView, bounds, host.insertIndex);
     loggedStart = true;
   } catch (error) {
     note("attach failed safely: " + String(error));
@@ -226,7 +256,7 @@ function stopPrototype() {
   }
   flakeReady = false;
   removeFlake();
-  attachedWindow = null;
+  attachedHostView = null;
   attachedBoundsSignature = "";
   note("stopped; prototype layer removed");
 }
