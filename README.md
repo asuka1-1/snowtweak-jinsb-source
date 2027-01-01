@@ -1,5 +1,10 @@
 # SnowTweak — proto.17 P0 read-only observer 0.1.0-proto.17
 
+> P0 revision 2: a sample now requires all six flakes attached to one parent, a
+> partial set stops the window, a read failure names its call site, and an
+> unnamed container is an explicit `UNKNOWN` that can never bridge two
+> violations.
+
 This branch (`proto17-p0-readonly`) is the proto.16 package plus **one**
 addition: the proto.17 P0 sibling-order observer. It is read-only. The snowfall
 payload, host selection, insertion order, keyframes, tint, alpha, lifecycle and
@@ -31,6 +36,20 @@ layer, animation, frame, alpha, tint or hierarchy write**. Everything it reports
 comes from reading the object description, `superview()`, `subviews()` and
 `frame()`.
 
+Read-only is **not** the same as risk-free: the jinsb pump can stall (the device
+log already shows `[PUMP] main: no answer within 30000 ms`), so the observer is
+built to stay bounded rather than to assume it is free:
+
+* one description cache per tick, so a sibling printed twice is read once;
+* `frame()` is read only on the epoch / violation dumps, never on a plain tick;
+* `subviews()` on the container is resolved once per epoch, not once per tick;
+* an ambiguous container verdict is cached per sibling set instead of re-scanned
+  every tick;
+* a hard budget of 128 bridge calls per tick: crossing it logs
+  `FAILED read-budget-exceeded` and stops the window;
+* every tick reports what it actually cost (`calls=`, `desc=`, `chars=`,
+  `subviews=`), so the pump load is measured on the device, not assumed.
+
 ## Bounded window
 
 | Property | Value |
@@ -40,6 +59,8 @@ comes from reading the object description, `superview()`, `subviews()` and
 | transition silence | 3 ticks after a parent / rebuild / folder / page / visibility change |
 | violation counting | a tick counts only outside the silence window |
 | no-host limit | 10 consecutive ticks without a resolvable parent → `reason=no-host` |
+| call budget | 128 bridge calls per tick; over budget → `reason=read-budget` |
+| sample validity | only `flakes=6/6` with one shared parent produces a sample |
 
 ## What to look for on the device
 
@@ -50,16 +71,22 @@ comes from reading the object description, `superview()`, `subviews()` and
 | `  parent=0x… class=SBRootFolderView folder=<uuid> page=<n> vis=<v> siblings=<n>` | the shared parent, its folder UUID, page index and what the icon scroll view reports for `contentVisibility` |
 | `  container=0x… cIndex=<n> flakes=6/6 idx=[…] order=<f…> orderOK=<0/1> baseline=<f…>` | the icon content container and where each of the six flakes sits |
 | `  nonFlake=[0x…,…] len=<n>` | the complete ordered pointer list of the non-flake siblings: this is what must never be reordered |
-| `  flags belowC=<0/1/?> contig=<0/1> violated=<0/1> transition=<…>` | `belowC=1` means all six flakes are drawn under the icon container, i.e. healthy |
+| `  flags belowC=<0/1/?> contig=<0/1> violated=<0/1> unknown=<0/1> transition=<…> calls=<n> desc=<n> chars=<n> subviews=<n>` | `belowC=1` means all six flakes are drawn under the icon container, i.e. healthy; `unknown=1` means the container could not be named, which is neither healthy nor a violation |
 | `order=f5f4f3f2f1f0` | the real device order: the script inserts all six at `insertIndex`, so the last one inserted ends up first |
 | `EPOCH#n transition=…` + `SIBLINGS_BEGIN … SIBLINGS_END` | a context change, followed by a full sibling dump with `role=flake/container/other` |
 | `VIOLATION_BEGIN streak=1 total=…` + `SIBLINGS_BEGIN …` | the first tick of a violation streak, with the exact sibling list at that moment |
-| `PROTO17 FAILED read-error …` | a read threw; the window stops instead of reporting a half-observed tick |
+| `PROTO17 FAILED flake-incomplete … reason=flake-partial-attached\|flake-slot-empty\|flake-set-incomplete` | the six-flake set is incomplete, so no hierarchy sample exists; the window stops instead of reporting a tick that looks normal |
+| `PROTO17 sample=N/90 flakes=0/6 all-unattached slots=[…]` | nobody is attached yet: an absence that is waited out (10 ticks), never counted |
+| `CONTAINER_UNKNOWN tick=… streak reset` | the container could not be resolved; the violation streak is cleared so no violation can be counted across the gap |
+| `PROTO17 FAILED read-error … where=…` | a read threw (or returned an unavailable value); `where` names the failing call, and the window stops instead of reporting a half-observed tick |
+| `PROTO17 FAILED read-budget-exceeded … calls=… budget=128` | the tick crossed the read budget; the window stops |
 | `PROTO17 FAILED identity-inconsistent … reason=…` | contradictory identity (`flakes-share-different-parents`, `flake-missing-from-parent-siblings`, `duplicate-sibling-slot`, `identity-selftest-failed`); the window stops |
 | `PROTO17 stop() reason=… ticks=… totalViolations=… keptHandles=…` | observer terminated; `keptHandles` is non-zero only if a cancel call itself failed |
 
 `belowC` is reported as `?` when the container cannot be identified uniquely
-(`CONTAINER_AMBIGUOUS`), and it is never guessed.
+(`CONTAINER_AMBIGUOUS`) or a candidate scan fails the class pre-filter, and it is
+never guessed. `belowC=?` never counts as healthy: it resets the streak and is
+reported as `state=UNKNOWN`.
 
 ## Pre-publish validation
 
@@ -78,12 +105,12 @@ the package manifest and repository index.
 
 ## Byte identity with proto.16
 
-The integration is insertion-only: three spans, 19032 characters in total
-(18571 + 261 + 200). Deleting all three from the proto.17 script reproduces the
+The integration is insertion-only: three spans, 26950 characters in total
+(26489 + 261 + 200). Deleting all three from the proto.17 script reproduces the
 proto.16 script byte-for-byte — 42988 characters, sha256
 `f6a36545ef2d495c1e9d0d16771736cce004a951f87dd45f52e515664849aa80`. The proto.17
-script itself is 62020 characters, sha256
-`0a61b3df9fb9f142ccab3eee6b6f83c20a790cab883da35705151496bca45931`.
+script itself is 69938 characters, sha256
+`c4f321e516190255717b822d8190e319ded7f31c14abf21499c3c2483406674d`.
 
 The same audit also confirms that `makeFlakes()`, `attachOrRefresh()`,
 `removeFlakes()`, the six `FLAKE_*` constants and the proto.16 Probe 2 block are
