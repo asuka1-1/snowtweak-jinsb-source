@@ -49,7 +49,7 @@ function findHomeScreenHost() {
     catch (error) { if (!readError) readError = "alpha: " + String(error); state.push("rootAlpha=ERROR"); }
 
     try { bounds = root.bounds(); state.push("bounds=" + String(bounds)); }
-    catch (error) { if (!readError === false) {} if (!readError) readError = "bounds: " + String(error); state.push("bounds=ERROR"); }
+    catch (error) { if (!readError) readError = "bounds: " + String(error); state.push("bounds=ERROR"); }
 
     try { window = root.window(); state.push("window=" + (window ? String(window) : "nil")); }
     catch (error) { if (!readError) readError = "window: " + String(error); state.push("window=ERROR"); }
@@ -71,6 +71,10 @@ function findHomeScreenHost() {
       catch (error) { if (!readError) readError = "dockView: " + String(error); state.push("dock=ERROR"); }
       try { subviews = root.subviews(); state.push("subviews=" + (subviews ? subviews.length : "nil")); }
       catch (error) { if (!readError) readError = "subviews: " + String(error); state.push("subviews=ERROR"); }
+      if (readError) {
+        inventory.push("candidate#" + rootIndex + " getter-error-after-eligibility=" + readError + " {" + state.join(",") + "}");
+        continue;
+      }
     } else {
       state.push("iconLists/dock/subviews=not-read-before-eligibility");
     }
