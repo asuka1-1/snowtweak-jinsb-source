@@ -12,6 +12,7 @@ let attachedBoundsSignature = "";
 let windowWatcher = null;
 let running = true;
 let loggedStart = false;
+let loggedWindowInventory = false;
 
 function note(message) {
   try { log("[SnowTweak][KeyframeProto] " + message); } catch (_) {}
@@ -19,24 +20,43 @@ function note(message) {
 
 function findSpringBoardWindow() {
   const windows = views("UIWindow");
-  let fallback = null;
   let selected = null;
-  let lowestLevel = Infinity;
+  let selectedLevel = Infinity;
 
+  // Do not infer the Home Screen host from windowLevel alone. SpringBoard
+  // exposes many visible internal windows; only consider its active key
+  // window with a root controller. If that cannot be established, fail closed.
+  let inventory = [];
   for (const window of windows) {
     try {
       if (window.isHidden()) continue;
       const b = window.bounds();
       if (!b || b.length < 4 || !(b[2] > 0) || !(b[3] > 0)) continue;
-      if (!fallback) fallback = window;
+
+      const key = !!window.isKeyWindow();
+      const root = window.rootViewController();
+      const hasRoot = !!root;
       const level = Number(window.windowLevel());
-      if (Number.isFinite(level) && level < lowestLevel) {
+      inventory.push("key=" + key + ",root=" + hasRoot
+        + ",level=" + level + ",bounds=" + String(b));
+
+      if (!key || !hasRoot) continue;
+      if (Number.isFinite(level) && level < selectedLevel) {
         selected = window;
-        lowestLevel = level;
+        selectedLevel = level;
       }
-    } catch (_) {}
+    } catch (error) {
+      inventory.push("candidate-read-error=" + String(error));
+    }
   }
-  return selected || fallback;
+
+  if (!loggedWindowInventory) {
+    note("window candidates=" + windows.length + " " + inventory.join(" || "));
+    loggedWindowInventory = true;
+  }
+  if (!selected) note("no eligible key window with rootViewController; refusing unsafe fallback");
+  else note("selected key window with rootViewController; level=" + selectedLevel);
+  return selected;
 }
 
 function removeFlake() {
