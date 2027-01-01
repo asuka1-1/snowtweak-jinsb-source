@@ -190,6 +190,7 @@ function stopPrototype() {
     windowWatcher();
     windowWatcher = null;
   }
+  flakeReady = false;
   removeFlake();
   attachedHostLayer = null;
   attachedWindow = null;
