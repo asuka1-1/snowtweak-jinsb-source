@@ -72,3 +72,8 @@ This revision adds a per-candidate diagnostic record for `SBRootFolderView`: roo
 ## Explicit white snowflake tint (proto.9)
 
 proto.8 successfully selected the Home Screen root and attached the one-shot UIImageView on-device. The reported flake appeared blue even though the source image was created with a white tint. proto.9 keeps the host selection, ancestor-aware insertion, animation path, timing, and cleanup unchanged; it additionally sets the UIImageView's `tintColor` explicitly to the same white UIColor used to create the tinted UIImage. This isolates the color correction from all host and animation behavior. It is not yet device-verified.
+
+
+## Continuous six-flake keyframe snowfall (proto.10)
+
+proto.9 is the on-device verified white single-flake baseline. proto.10 keeps its validated `SBRootFolderView` selection, ancestor-aware insertion, white UIImageView rendering, and CAKeyframeAnimation approach. It creates six independently animated flakes, distributed across the screen with subtle per-flake horizontal drift and different fall durations (8.4–11.3 seconds). Each animation loops for a long finite count; stopping the tweak removes every animation and view. This revision deliberately avoids CAEmitterLayer, per-frame JavaScript, host fallback, and key-window gate changes. It is an experimental multi-flake step and requires device verification.
