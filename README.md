@@ -1,47 +1,27 @@
-# SnowTweak for Jinsb — Alpha 0.1.0
+# SnowTweak — Keyframe Prototype 0.1.0-proto.1
 
-This is a dedicated public Jinsb source for the experimental SnowTweak native Core Animation snowfall prototype.
+This is an isolated proof-of-concept branch. It does not replace or modify the existing alpha branches or the default branch.
 
-## Add this source in Jinsb
+## What it tests
 
-```
-https://raw.githubusercontent.com/asuka1-1/snowtweak-jinsb-source/main/repo.json
-```
+- One non-interactive `CALayer` carrying the existing SF Symbol snowflake image.
+- One `CAKeyframeAnimation` animating the layer's `position`.
+- Three explicit points in the selected SpringBoard host layer's coordinate space: above the top edge, mid-screen, and below the bottom edge.
+- A single 10-second downward pass with a deliberately small horizontal drift.
+- Cleanup on switch-off and a 2-second window/bounds watcher.
 
-The repository root contains the generated `repo.json` index and its package JSON under `packages/`. The editable source is preserved under `source/`.
+## What it deliberately does not test
 
-## Scope and limitations
+- No `CAEmitterLayer`.
+- No JavaScript per-frame particle updates.
+- No custom Objective-C subclass or `.dylib`.
+- No multi-flake density or performance claim.
+- No claim of device success: source inspection is not a substitute for testing on the target iOS/Jinsb build.
 
-- Alpha prototype; not a verified release.
-- SpringBoard Home Screen / desktop only.
-- No claim of Lock Screen, Control Center, notifications, or third-party app coverage.
-- Uses Jinsb's JavaScript source interface and native Core Animation `CAEmitterLayer`; it does not load a standalone Theos `.dylib`.
-- Runtime behavior, symbol rendering, window selection, and cleanup still require testing on the exact device and iOS build.
-- The CALayer is non-interactive; source-level design does not intercept touches.
-- If the SF Symbol or emitter API is unavailable, the script logs and does not attach an empty overlay.
+## Bridge assumptions checked against Jinsb source
 
-## Package settings
+Jinsb's script bridge converts JavaScript numeric arrays into Objective-C struct arguments. The prototype uses that for `CGPoint` via `NSValue.valueWithCGPoint:`, then passes an array of `NSValue` objects to `CAKeyframeAnimation.setValues:`. The exact selectors and runtime behavior still need device verification.
 
-- Snow density: 1–8 (default 4)
-- Fall speed: 0.4–2 (default 1)
-- Opacity: 0.2–1 (default 0.85)
+## Test scope
 
-## Reproducible source layout
-
-- `source/source.json`
-- `source/tweaks/SnowTweak/package.json`
-- `source/tweaks/SnowTweak/tweak.js`
-
-The package index SHA-256 is calculated over the exact UTF-8 bytes of `packages/com.snowtweak.jinsb.snow-0.1.0-alpha.1.json`.
-
-## Device test checklist
-
-1. Add the source and confirm the package appears.
-2. Install and enable it on the Home Screen.
-3. Confirm flakes render and icons remain touchable.
-4. Change density, speed, and opacity.
-5. Switch the tweak off and confirm the emitter disappears.
-6. Exit Jinsb and verify its cleanup behavior.
-7. Reopen or rotate SpringBoard and check that no duplicate emitter appears.
-
-Do not treat source parsing or installation as proof of runtime compatibility.
+SpringBoard Home Screen / desktop only. This is a diagnostic prototype, not a release package.
