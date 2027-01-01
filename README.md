@@ -67,3 +67,8 @@ This revision adds a per-candidate diagnostic record for `SBRootFolderView`: roo
 ## Ancestor-aware icon and dock insertion (proto.8)
 
 真机 proto.7 证明 bounded watcher 每两秒正常采样，但在五次 `windowKey=true` 的候选中，`iconLists=4`、`dock=true`、`subviews=5` 同时成立，旧逻辑仍因只比较逻辑目标与 root 的直接 subviews 而全部拒绝。proto.8 不改变可见窗口/key-window 门槛，也不引入 fallback；它会对每个 `iconListViews` 和 `dockView` 沿 `superview()` 向上最多 12 层，解析出它们位于 `SBRootFolderView` 下的直接子视图，再用该直接子视图计算插入位置。日志会逐项输出目标祖先链和对应 direct-child index。只有至少一个 icon-list 目标以及存在时的 dock 都能解析到 root 的直接子视图，才允许创建雪花；否则以 `protected-host-ancestor-unresolved` 明确拒绝。此版本是针对 proto.7 日志的最小宿主层级修正，仍需真机验证。
+
+
+## Explicit white snowflake tint (proto.9)
+
+proto.8 successfully selected the Home Screen root and attached the one-shot UIImageView on-device. The reported flake appeared blue even though the source image was created with a white tint. proto.9 keeps the host selection, ancestor-aware insertion, animation path, timing, and cleanup unchanged; it additionally sets the UIImageView's `tintColor` explicitly to the same white UIColor used to create the tinted UIImage. This isolates the color correction from all host and animation behavior. It is not yet device-verified.
