@@ -66,10 +66,25 @@ function findHomeScreenHost() {
         continue;
       }
 
+      const childSummary = [];
+      for (let i = 0; i < subviews.length && i < 14; i++) {
+        try {
+          childSummary.push(i + ":" + String(subviews[i]) + "@" + String(subviews[i].frame()));
+        } catch (_) {}
+      }
+      const parentSummary = [];
+      let parent = root.superview();
+      for (let depth = 0; parent && depth < 6; depth++) {
+        try { parentSummary.push(String(parent) + "@" + String(parent.frame())); } catch (_) {}
+        parent = parent.superview();
+      }
+
       inventory.push("root=" + String(root) + ",windowKey=true,bounds=" + String(bounds)
         + ",iconLists=" + iconLists.length + ",dock=" + !!dock
         + ",subviews=" + subviews.length + ",insertIndex=" + insertIndex
-        + ",clips=" + !!root.clipsToBounds());
+        + ",clips=" + !!root.clipsToBounds()
+        + ",children=[" + childSummary.join(" | ") + "]"
+        + ",parents=[" + parentSummary.join(" < ") + "]");
       selected = root;
       selectedBounds = bounds;
       selectedInsertIndex = insertIndex;
