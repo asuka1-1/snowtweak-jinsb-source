@@ -1,4 +1,4 @@
-# SnowTweak — Keyframe Prototype 0.1.0-proto.5
+# SnowTweak — Keyframe Prototype 0.1.0-proto.6
 
 This is an isolated proof-of-concept branch. It does not replace or modify the existing alpha branches or the default branch.
 
@@ -14,6 +14,10 @@ This is an isolated proof-of-concept branch. It does not replace or modify the e
 - Host selection requires a visible `SBRootFolderView` in a visible key window that is currently key; there is no fallback host.
 - One-time candidate inventory logs visibility, key-window status, root-controller presence, level, and bounds.
 - Cleanup on switch-off and a 2-second window/bounds watcher.
+
+## One-shot lifecycle cleanup (proto.6)
+
+The 10-second animation now schedules a one-shot `after(10.2, ...)` cleanup. The callback checks that the tweak is still enabled and that the captured view is still the current flake before removing its animations and view, preventing an old timer from removing a replacement after a host/bounds refresh. Jinsb's `whenGone(...)` is retained only as SpringBoard state restoration when Jinsb exits; it is not used as an animation-completion callback. The one-shot timer runs through Jinsb's private tweak queue and its Objective-C proxy calls are bridged to SpringBoard's execution path. This is source-verified, not device-verified.
 
 ## What it deliberately does not test
 
