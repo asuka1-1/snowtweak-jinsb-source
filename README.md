@@ -110,17 +110,30 @@ the package manifest and repository index.
 
 ## Byte identity with proto.16
 
-The integration is insertion-only: three spans, 35784 characters in total
-(35323 + 261 + 200). Deleting all three from the proto.17 script reproduces the
+The integration is insertion-only: three spans, 44140 characters in total
+(43679 + 261 + 200). Deleting all three from the proto.17 script reproduces the
 proto.16 script byte-for-byte — 42988 characters, sha256
 `f6a36545ef2d495c1e9d0d16771736cce004a951f87dd45f52e515664849aa80`. The proto.17
-script itself is 78772 characters, sha256
-`35822dda85fa0b9e838b28dbabef110b6091116e09ae32c2b87e675ab1589194`.
+script itself is 87128 characters, sha256
+`1845887e26616e8195deb3adc25d5cdf98b10ce3ec6a4e0ed8c41093928f254a`.
 
 The same audit also confirms that `makeFlakes()`, `attachOrRefresh()`,
 `removeFlakes()`, the six `FLAKE_*` constants and the proto.16 Probe 2 block are
 unchanged, and that `startPrototype()` / `stopPrototype()` differ only by the
 appended call sites.
+
+## History — proto.17 P0 revision 4
+
+v4 closed the three gaps the v3 review named, without touching the probe, the
+flakes or the host. A child list is read only when its length is a finite,
+non-negative integer within a 256-child cap, and every proxied index read is
+charged to the tick's 128-call budget before it happens; an oversized or
+malformed list stops the window instead of being truncated into a verdict. The
+cached visibility child is now guarded by the container's whole member list
+(`SHAPE_BREAK` on a gained, lost or reordered member), so a child that is still
+attached is never mistaken for an unchanged structure. Retries are bound to one
+structure era (at most 3 scans) and to an absolute ledger (at most 12 scans per
+window) that no invalidation, re-resolution or transition refills.
 
 ## History — proto.16 diagnostic build
 
