@@ -1204,7 +1204,9 @@ const probe2 = (function () {
 //              find the visibility child. readChildren() takes the kind and
 //              charges that ledger before the bridge call, so no container
 //              child-list read can happen off the books; an empty ledger degrades
-//              the verdict to UNKNOWN instead of reading anyway. The parent's own
+//              the verdict to UNKNOWN instead of reading anyway: the kind is
+//              validated, then the object, and only then is the slot spent. The
+//              parent's own
 //              sibling list is a fourth, separate read: exactly one per tick, so
 //              MAX_TICKS bounds it by construction. The kind is a closed set -- a
 //              missing, empty, null, undefined or misspelt kind is refused before
@@ -1434,11 +1436,11 @@ const proto17 = (function () {
   // `view` is even inspected, let alone read. Call sites gate on the ledger first,
   // so reaching a cap here is a code defect rather than a device condition: it is
   // reported and stops the window instead of reading past a declared budget.
-  function chargeScan(scanKind, base) {
-    const cap = scanCapFor(scanKind);
-    if (scanLedger[scanKind] >= cap) {
+  function chargeScan(scanKind, base, cap) {
+    const limit = cap === undefined ? scanCapFor(scanKind) : cap;
+    if (scanLedger[scanKind] >= limit) {
       const err = new Error(base + ": scan-overrun kind=" + scanKind
-        + " scans=" + scanLedger[scanKind] + " cap=" + cap);
+        + " scans=" + scanLedger[scanKind] + " cap=" + limit);
       err.proto17Where = base;
       err.proto17Scan = true;
       throw err;
@@ -1448,8 +1450,14 @@ const proto17 = (function () {
 
   function readChildren(view, where, scanKind) {
     const base = where || "subviews";
+    // Order matters: the kind is validated first, then the object is checked,
+    // and only an accepted object spends a scan. A null view with a bad kind is
+    // therefore a scan-kind defect, and a null view costs nothing at all -- no
+    // slot is spent until the object has passed its check. (A view whose
+    // subviews() then throws has spent its slot: that is a real read attempt.)
+    const cap = scanCapFor(scanKind);
     if (!view) throw readFailure(base, "empty object");
-    chargeScan(scanKind, base);
+    chargeScan(scanKind, base, cap);
     chargeCall();
     let list = null;
     try {

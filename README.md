@@ -122,6 +122,23 @@ The same audit also confirms that `makeFlakes()`, `attachOrRefresh()`,
 unchanged, and that `startPrototype()` / `stopPrototype()` differ only by the
 appended call sites.
 
+## History — proto.17 P0 revision 7
+
+v7 fixes the order inside `readChildren()`. v6 checked the object first and only
+then validated the kind, so a null view carrying a bad kind was reported as
+`empty object` instead of `scan-kind` — the cheap defect masked the real one. The
+kind is now validated first (`scanCapFor`), the object is checked second, the
+ledger is charged third, and the child list is read last. Validating the kind and
+spending a scan are two separate statements: `chargeScan(kind, base, cap)` receives
+the already-validated cap, so no path can charge a kind that was never accepted.
+
+A null view therefore costs nothing — no slot is spent until the object passes its
+check — and, because the kind is judged before the object, `readChildren(null, …)`
+with no kind reports `scan-kind … missing kind=undefined`. A view whose
+`subviews()` then throws has still spent its slot: that is a real read attempt.
+The four call sites, all caps, the 128-read per-tick budget, the 256-child list cap
+and the read-only promise are unchanged.
+
 ## History — proto.17 P0 revision 6
 
 v6 closes one hole v5 left open in its own accounting. `chargeScan()` began with
