@@ -1,7 +1,7 @@
 # SnowTweak — proto.16 diagnostic build 0.1.0-proto.16
 
 This branch (`proto16-probe2-sibling-order`) is the proto.15 package plus one
-**read-only** diagnostic: the Probe 2 v5 sibling-order sampler. The snowfall
+**read-only** diagnostic: the Probe 2 v6 sibling-order sampler. The snowfall
 payload, host selection, insertion order, keyframes, tint, alpha, lifecycle and
 watcher are byte-identical to proto.15 — and proto.15's script was itself copied
 byte-for-byte from the device-verified proto.13 package.
@@ -13,7 +13,7 @@ byte-for-byte from the device-verified proto.13 package.
 
 Three pure insertions into the embedded script, and nothing else:
 
-1. the Probe 2 v5 block, placed immediately before `function startPrototype()`;
+1. the Probe 2 v6 block, placed immediately before `function startPrototype()`;
 2. a guarded `probe2.start()` right after `attachOrRefresh("start");` — so the
    first sample is guaranteed to happen after the six flakes exist;
 3. a guarded `probe2.stop()` right after `stopGlassDiagnostics();` and before
@@ -47,17 +47,22 @@ The probe samples every 2 s, 30 times, then stops itself.
 | `PROBE2 FAILED identity-pointer-incomplete` | a pointer could not be extracted, so the sibling order could not be verified — the sample is abandoned rather than downgraded to `order=na` |
 | `PROBE2 FAILED sibling-order-unreadable` | `parent.subviews()` threw; the sample is abandoned |
 | `PROBE2 FAILED identity-selftest-failed` | the identity self-test failed; sampling stops |
-| `sample-error=ReferenceError: device is not defined` | `device` does not exist in this Jinsb build — diagnostics only, snow is unaffected |
+| `PROBE2 sample=N SAMPLE-ERROR <text> gen=…` | the sample itself threw (for example `device` is not defined) — diagnostics only, snow is unaffected; it never borrows the `changed=0/1` channel |
 | `PROBE2 stop() gen=… keptHandles=…` | sampler terminated; `keptHandles` is non-zero only if a cancel call itself failed |
 
-## Known limitation of the log
+## How a throwing sample is reported
 
-If the sample itself throws (for example `device` is not defined), only the
-**first** failing sample prints the reason: it appears as
-`PROBE2 sample=1 changed=1\nsample-error=ReferenceError: …`. The following
-samples print a bare `PROBE2 sample=N changed=0`, which is indistinguishable
-from a healthy, structurally stable scene. Read the first `changed=1` line of a
-session before trusting the `changed=0` run.
+A sample that throws is reported as `PROBE2 sample=N SAMPLE-ERROR <text> gen=…`,
+and **every** failing sample prints its own line — 30 attempts produce 30 error
+lines, each carrying the concrete exception text.
+
+An error never borrows the `changed=0`/`changed=1` channel and never enters
+`lastSignature`. A session that starts failing and then recovers therefore
+returns to `changed=0` on the first healthy sample instead of a spurious
+`changed=1`.
+
+Read the sample count before trusting a `changed=0` run: if the run reports
+`SAMPLE-ERROR` lines, the sampler never produced a comparable signature.
 
 ## Pre-publish validation
 
@@ -77,7 +82,7 @@ the package manifest and repository index.
 ## Byte identity with proto.15
 
 The integration is insertion-only. Deleting the three recorded spans from the
-proto.16 script reproduces the proto.15 script byte-for-byte: 18007 characters
+proto.16 script reproduces the proto.15 script byte-for-byte: 18877 characters
 removed, and both sides hash to
 `b5d27a101b3558cb1256c21edcf65133e2a57cbb8c803b0ae4cc01cae67b8547`. The same
 check covers `makeFlakes()`, `attachOrRefresh()`, the header constants and both
