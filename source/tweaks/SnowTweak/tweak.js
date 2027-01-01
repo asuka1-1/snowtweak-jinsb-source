@@ -1,4 +1,4 @@
-// SnowTweak — single-flake keyframe proof of concept for Jinsb (proto.5 diagnostics).
+// SnowTweak — single-flake keyframe proof of concept for Jinsb (proto.6 lifecycle cleanup).
 // This branch deliberately creates ONE CALayer and ONE CAKeyframeAnimation.
 // No CAEmitterLayer, JS per-frame loop, custom Objective-C subclass, or dylib.
 
@@ -273,6 +273,16 @@ function makeFlake(hostView, hostBounds, insertIndex) {
     animation.setFillMode_("forwards");
     layer.addAnimation_forKey_(animation, "snow-fall-once");
     flakeReady = true;
+
+    // whenGone restores SpringBoard state only when Jinsb exits; it is not an
+    // animation-completion callback. Remove this one-shot view just after its
+    // 10-second Core Animation pass. Guard identity so an old timer cannot
+    // remove a replacement flake after a host/bounds refresh.
+    after(10.2, () => {
+      if (!running || !flakeView || !flakeView.isEqual_(view)) return;
+      note("one-shot animation complete; removing flake view");
+      removeFlake();
+    });
 
     whenGone(view, "setHidden:", 1);
 
