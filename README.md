@@ -1,4 +1,4 @@
-# SnowTweak — Keyframe Prototype 0.1.0-proto.4
+# SnowTweak — Keyframe Prototype 0.1.0-proto.5
 
 This is an isolated proof-of-concept branch. It does not replace or modify the existing alpha branches or the default branch.
 
@@ -45,3 +45,8 @@ The earlier implementation attached a transparent overlay to the top of a `UIWin
 
 
 The diagnostic now includes the immediate child order of up to five ancestors above `SBRootFolderView`, with a bounded list of sibling class descriptions and frames. This is intended to reveal whether a wallpaper-related view is a sibling behind or above the icon root. It is read-only inspection; it does not identify a wallpaper class by assumption. UIKit documents that subview index 0 is back-most, but warns that subviews of system-provided views are private and may change. This hierarchy technique therefore remains experimental and requires a device log before further placement changes.
+
+
+## proto.5 candidate-gate diagnostics
+
+This revision adds a per-candidate diagnostic record for `SBRootFolderView`: root hidden state and alpha, bounds, owning window description, window hidden/key status, and (when the existing eligibility gates pass) icon-list count, dock presence, and subview count. Getter failures are reported with the getter name. The existing visibility, key-window, bounds, icon/dock matching, insertion, and animation behavior is intentionally unchanged. No fallback host is introduced. The purpose is to identify exactly why the candidate found in proto.4 was rejected before changing any placement logic.
