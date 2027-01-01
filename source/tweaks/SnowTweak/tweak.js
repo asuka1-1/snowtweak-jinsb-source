@@ -7,7 +7,6 @@ const FLAKE_SIZE = 16;
 let flakeView = null;
 let flakeAnimationLayer = null;
 let flakeReady = false;
-let attachedHostLayer = null;
 let attachedWindow = null;
 let attachedBoundsSignature = "";
 let windowWatcher = null;
@@ -99,7 +98,6 @@ function makeFlake(window, hostBounds) {
 
     flakeView = view;
     flakeReady = false;
-    view.setName_ ? view.setName_(FLAKE_NAME) : null;
     view.setBounds_([0, 0, FLAKE_SIZE, FLAKE_SIZE]);
     view.setCenter_([x0, y0]);
     view.setContentMode_(1); // UIViewContentModeScaleAspectFit
@@ -116,6 +114,7 @@ function makeFlake(window, hostBounds) {
       return false;
     }
     flakeAnimationLayer = layer;
+    layer.setName_(FLAKE_NAME);
     layer.setZPosition_(10000);
     layer.setMasksToBounds_(false);
 
@@ -176,7 +175,6 @@ function attachOrRefresh(reason) {
       note("previous layer still attached; postponing replacement until cleanup succeeds");
       return;
     }
-    attachedHostLayer = null;
     attachedWindow = window;
     attachedBoundsSignature = signature;
     makeFlake(window, bounds);
@@ -200,7 +198,6 @@ function stopPrototype() {
   }
   flakeReady = false;
   removeFlake();
-  attachedHostLayer = null;
   attachedWindow = null;
   attachedBoundsSignature = "";
   note("stopped; prototype layer removed");
