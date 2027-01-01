@@ -5,6 +5,7 @@
 const FLAKE_NAME = "com.snowtweak.jinsb.keyframe-prototype";
 const FLAKE_SIZE = 16;
 let flakeLayer = null;
+let flakeReady = false;
 let attachedHostLayer = null;
 let attachedWindow = null;
 let attachedBoundsSignature = "";
@@ -50,6 +51,7 @@ function removeFlake() {
   try {
     layer.removeFromSuperlayer();
     flakeLayer = null;
+    flakeReady = false;
   } catch (error) {
     note("detach flake safely; will retry: " + String(error));
   }
@@ -94,6 +96,7 @@ function makeFlake(hostLayer, hostBounds) {
     // Track the layer immediately. Any later bridge exception can now be
     // cleaned up by this function, the watcher, or the switch-off path.
     flakeLayer = layer;
+    flakeReady = false;
     layer.setName_(FLAKE_NAME);
     layer.setContents_(cgImage);
     layer.setContentsScale_(Number(device.scale) || 3);
@@ -127,6 +130,7 @@ function makeFlake(hostLayer, hostBounds) {
     animation.setRemovedOnCompletion_(false);
     animation.setFillMode_("forwards");
     layer.addAnimation_forKey_(animation, "snow-fall-once");
+    flakeReady = true;
 
     // If Jinsb exits unexpectedly, SpringBoard hides this test layer.
     whenGone(layer, "setHidden:", 1);
@@ -157,9 +161,13 @@ function attachOrRefresh(reason) {
     if (!bounds || bounds.length < 4) return;
     const signature = String(bounds);
     const sameHost = attachedHostLayer && !!host.isEqual_(attachedHostLayer);
-    if (sameHost && signature === attachedBoundsSignature && flakeLayer) return;
+    if (sameHost && signature === attachedBoundsSignature && flakeLayer && flakeReady) return;
 
     removeFlake();
+    if (flakeLayer) {
+      note("previous layer still attached; postponing replacement until cleanup succeeds");
+      return;
+    }
     attachedHostLayer = host;
     attachedWindow = window;
     attachedBoundsSignature = signature;
