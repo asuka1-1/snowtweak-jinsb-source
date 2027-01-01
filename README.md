@@ -4,7 +4,7 @@ This is an isolated proof-of-concept branch. It does not replace or modify the e
 
 ## What it tests
 
-- One non-interactive `CALayer` carrying the SF Symbol snowflake image.
+- One non-interactive `UIImageView` carrying the SF Symbol snowflake image, using its UIKit-managed backing `CALayer` for animation.
 - One `CAKeyframeAnimation` animating the layer's `position`.
 - Three explicit points in the selected SpringBoard host layer's coordinate space: above the top edge, mid-screen, and below the bottom edge.
 - A single 10-second downward pass with a deliberately small horizontal drift.
@@ -24,10 +24,10 @@ The relevant bridge path is now source-verified:
 
 1. Jinsb maps a JavaScript numeric array to a native struct argument when the Objective-C method signature expects a struct. This is the path used by `NSValue.valueWithCGPoint:` and `CALayer.setPosition:`.
 2. Returned `NSValue` instances are imported as local value objects by reading `objCType` and their bytes.
-3. When the JavaScript array is passed to `CAKeyframeAnimation.setValues:`, Jinsb recursively exports its elements. An `NSValue` is recreated in SpringBoard using `valueWithBytes:objCType:`, preserving its encoded value type and bytes.
+3. A returned `NSValue` is copied into a local value object by the bridge. When the JavaScript array is passed to `CAKeyframeAnimation.setValues:`, Jinsb recursively exports its elements and recreates each `NSValue` in SpringBoard using `valueWithBytes:objCType:`, preserving its encoded value type and bytes.
 4. `every()` callbacks run on Jinsb's private serial tweak queue. Calls made through the Objective-C proxy are routed by the bridge to SpringBoard's parked/main execution path; the callback itself is not the SpringBoard main thread.
 
-This verifies the intended data-conversion route against the inspected Jinsb source. It does not prove that the target iOS build exposes every selector or that Core Animation displays the result correctly; those still require device verification.
+A further pointer audit found that `CGImage` is returned through a raw-pointer path, while JavaScript numbers passed as Objective-C object arguments become `NSNumber` objects. To avoid relying on pointer-width/address heuristics, this prototype now gives the `UIImage` directly to `UIImageView` and animates the view's backing layer. This verifies the intended data-conversion route against the inspected Jinsb source. It does not prove that the target iOS build exposes every selector or that Core Animation displays the result correctly; those still require device verification.
 
 ## Test scope
 
