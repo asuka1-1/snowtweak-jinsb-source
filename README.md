@@ -1,4 +1,4 @@
-# SnowTweak — Keyframe Prototype 0.1.0-proto.3
+# SnowTweak — Keyframe Prototype 0.1.0-proto.4
 
 This is an isolated proof-of-concept branch. It does not replace or modify the existing alpha branches or the default branch.
 
@@ -41,4 +41,7 @@ SpringBoard Home Screen / desktop only. This is a diagnostic prototype, not a re
 
 ## Wallpaper / icon compositing experiment
 
-The earlier implementation attached a transparent overlay to the top of a `UIWindow` and raised it above all siblings. That can show wallpaper through transparent pixels, but it necessarily draws snow above icons. Jinsb's bundled Atria source identifies `SBRootFolderView` as the Home Screen view hosted by `SBRootFolderController` on iOS 17+ (its comment explicitly says this path was checked on iOS 27.2), and exposes `iconListViews` plus `dockView`. This prototype now uses that root view and inserts the flake immediately before the earliest icon/dock child. The intention is to place snow between earlier background siblings and the icons/dock. It is a source-grounded hierarchy strategy, not yet a device-confirmed statement about the wallpaper sibling order or clipping; candidate bounds, child descriptions and frames, parent-chain descriptions and frames, child counts, insertion index, and clipping flag are logged for verification.
+The earlier implementation attached a transparent overlay to the top of a `UIWindow` and raised it above all siblings. That can show wallpaper through transparent pixels, but it necessarily draws snow above icons. Jinsb's bundled Atria source identifies `SBRootFolderView` as the Home Screen view hosted by `SBRootFolderController` on iOS 17+ (its comment explicitly says this path was checked on iOS 27.2), and exposes `iconListViews` plus `dockView`. This prototype now uses that root view and inserts the flake immediately before the earliest icon/dock child. The intention is to place snow between earlier background siblings and the icons/dock. It is a source-grounded hierarchy strategy, not yet a device-confirmed statement about the wallpaper sibling order or clipping; candidate bounds, child descriptions and frames, parent-chain descriptions and frames, ancestor sibling lists (up to five levels), child counts, insertion index, and clipping flag are logged for verification.
+
+
+The diagnostic now includes the immediate child order of up to five ancestors above `SBRootFolderView`, with a bounded list of sibling class descriptions and frames. This is intended to reveal whether a wallpaper-related view is a sibling behind or above the icon root. It is read-only inspection; it does not identify a wallpaper class by assumption. UIKit documents that subview index 0 is back-most, but warns that subviews of system-provided views are private and may change. This hierarchy technique therefore remains experimental and requires a device log before further placement changes.
