@@ -1,40 +1,23 @@
-// SnowTweak for Jinsb — experimental SpringBoard-only prototype.
-// Rendering is delegated to Core Animation's CAEmitterLayer; JavaScript does not
-// move individual particles on a timer. The CALayer is non-interactive.
+// SnowTweak — single-flake keyframe proof of concept for Jinsb.
+// This branch deliberately creates ONE CALayer and ONE CAKeyframeAnimation.
+// No CAEmitterLayer, JS per-frame loop, custom Objective-C subclass, or dylib.
 
-let snowEmitter = null;
-let attachedWindow = null;
+const FLAKE_NAME = "com.snowtweak.jinsb.keyframe-prototype";
+const FLAKE_SIZE = 16;
+let flakeLayer = null;
 let attachedHostLayer = null;
+let attachedWindow = null;
+let attachedBoundsSignature = "";
 let windowWatcher = null;
 let running = true;
-let snowflakeImage = null;
-let loggedNoWindow = false;
-let loggedGeometry = false;
-let loggedProbeStart = false;
-let loggedProbeWindows = false;
-let loggedProbeEmitter = false;
-let loggedProbeAttached = false;
-let loggedCellDiagnostics = false;
-let startCallCount = 0;
-let attachCallCount = 0;
-let createCallCount = 0;
-let stopCallCount = 0;
+let loggedStart = false;
 
-function probe(message) {
-  try { log("[SnowTweak][Probe] " + message); } catch (_) {}
-}
-
-function setting(key, fallback) {
-  const value = Number(pref(key));
-  return Number.isFinite(value) ? value : fallback;
+function note(message) {
+  try { log("[SnowTweak][KeyframeProto] " + message); } catch (_) {}
 }
 
 function findSpringBoardWindow() {
   const windows = views("UIWindow");
-  if (!loggedProbeWindows) {
-    probe("window-query returned " + String(windows ? windows.length : "null") + " UIWindow entries");
-    loggedProbeWindows = true;
-  }
   let fallback = null;
   let selected = null;
   let lowestLevel = Infinity;
@@ -42,262 +25,158 @@ function findSpringBoardWindow() {
   for (const window of windows) {
     try {
       if (window.isHidden()) continue;
-      const bounds = window.bounds();
-      if (!bounds || bounds.length < 4 || !(bounds[2] > 0) || !(bounds[3] > 0)) continue;
+      const b = window.bounds();
+      if (!b || b.length < 4 || !(b[2] > 0) || !(b[3] > 0)) continue;
       if (!fallback) fallback = window;
-
-      // Prefer the ordinary app-level window over status-bar/alert windows.
       const level = Number(window.windowLevel());
       if (Number.isFinite(level) && level < lowestLevel) {
         selected = window;
         lowestLevel = level;
       }
-    } catch (_) {
-      // Keep the first visible, non-empty window as a conservative fallback.
-    }
+    } catch (_) {}
   }
   return selected || fallback;
 }
 
-function makeSnowCell(scale, velocity, rateFactor) {
-  const cell = cls("CAEmitterCell").emitterCell();
-  cell.setContents_(snowflakeImage);
-  cell.setBirthRate_(setting("density", 4) * rateFactor);
-  cell.setLifetime_(14);
-  cell.setLifetimeRange_(3);
-  cell.setVelocity_(velocity);
-  cell.setVelocityRange_(velocity * 0.45);
-  cell.setEmissionLongitude_(Math.PI / 2 + 0.18);
-  cell.setEmissionRange_(0.04);
-  cell.setYAcceleration_(8);
-  cell.setScale_(scale);
-  cell.setScaleRange_(scale * 0.45);
-  cell.setAlphaRange_(0.25);
-  cell.setSpinRange_(0.8);
-  return cell;
-}
-
-function configureEmitter() {
-  if (!snowEmitter || !snowflakeImage) return;
-  const cells = [
-    makeSnowCell(0.18, 28, 0.30),
-    makeSnowCell(0.25, 42, 0.45),
-    makeSnowCell(0.34, 56, 0.25)
-  ];
-  if (!loggedCellDiagnostics) {
-    for (let i = 0; i < cells.length; i++) {
-      const cell = cells[i];
-      log("[SnowTweak][Cell] cell" + i
-        + " emissionLongitude=" + readCellValue(cell, "emissionLongitude")
-        + " emissionRange=" + readCellValue(cell, "emissionRange")
-        + " velocity=" + readCellValue(cell, "velocity")
-        + " velocityRange=" + readCellValue(cell, "velocityRange")
-        + " xAcceleration=" + readCellValue(cell, "xAcceleration")
-        + " yAcceleration=" + readCellValue(cell, "yAcceleration"));
-    }
-    loggedCellDiagnostics = true;
+function removeFlake() {
+  if (!flakeLayer) return;
+  try {
+    flakeLayer.removeAllAnimations();
+    flakeLayer.removeFromSuperlayer();
+  } catch (error) {
+    note("remove flake safely: " + String(error));
   }
-  snowEmitter.setEmitterCells_(cells);
-  snowEmitter.setSpeed_(setting("speed", 1));
-  snowEmitter.setOpacity_(setting("opacity", 0.85));
+  flakeLayer = null;
 }
 
-function createEmitter() {
-  createCallCount++;
-  probe("createEmitter count=" + createCallCount);
+function makeFlake(hostLayer, hostBounds) {
   const image = cls("UIImage").systemImageNamed_("snowflake");
   if (!image) {
-    log("[SnowTweak] SF Symbol 'snowflake' is unavailable; refusing to attach an empty overlay.");
+    note("SF Symbol snowflake unavailable; no layer attached");
     return false;
   }
 
-  const tintedImage = image.imageWithTintColor_(cls("UIColor").whiteColor());
-  const cgImage = tintedImage ? tintedImage.CGImage() : null;
+  const tinted = image.imageWithTintColor_(cls("UIColor").whiteColor());
+  const cgImage = tinted ? tinted.CGImage() : null;
   if (!cgImage) {
-    log("[SnowTweak] Could not obtain the snowflake image; refusing to attach.");
+    note("could not obtain CGImage; no layer attached");
     return false;
   }
 
-  snowflakeImage = cgImage;
-  snowEmitter = cls("CAEmitterLayer").layer();
-  if (!snowEmitter) {
-    log("[SnowTweak] CAEmitterLayer is unavailable.");
+  const left = Number(hostBounds[0]) || 0;
+  const top = Number(hostBounds[1]) || 0;
+  const width = Number(hostBounds[2]);
+  const height = Number(hostBounds[3]);
+  if (!(width > 0) || !(height > 0)) return false;
+
+  // One controlled path in the host layer's own coordinate space:
+  // top centre -> mid-screen with a tiny horizontal drift -> bottom.
+  const x0 = left + width * 0.50;
+  const x1 = x0 + 10;
+  const y0 = top - FLAKE_SIZE;
+  const y1 = top + height * 0.50;
+  const y2 = top + height + FLAKE_SIZE;
+
+  const layer = cls("CALayer").layer();
+  if (!layer) {
+    note("CALayer unavailable");
     return false;
   }
 
-  snowEmitter.setName_("com.snowtweak.jinsb.snow");
-  snowEmitter.setEmitterShape_("line");
-  snowEmitter.setEmitterMode_("surface");
-  snowEmitter.setRenderMode_("unordered");
-  snowEmitter.setZPosition_(10000);
-  snowEmitter.setContentsScale_(Number(device.scale) || 3);
-  configureEmitter();
-  if (!loggedProbeEmitter) {
-    probe("CAEmitterLayer created and configured");
-    loggedProbeEmitter = true;
+  layer.setName_(FLAKE_NAME);
+  layer.setContents_(cgImage);
+  layer.setContentsScale_(Number(device.scale) || 3);
+  layer.setContentsGravity_("resizeAspect");
+  layer.setBounds_([0, 0, FLAKE_SIZE, FLAKE_SIZE]);
+  layer.setPosition_([x0, y0]);
+  layer.setOpacity_(0.92);
+  layer.setZPosition_(10000);
+  layer.setMasksToBounds_(false);
+  hostLayer.addSublayer_(layer);
+
+  // Jinsb's bridge converts JS numeric arrays to Objective-C structs.
+  // NSValue.valueWithCGPoint: packages those points for CAKeyframeAnimation.
+  const point = cls("NSValue").valueWithCGPoint_;
+  const animation = cls("CAKeyframeAnimation").animationWithKeyPath_("position");
+  if (!point || !animation) {
+    layer.removeFromSuperlayer();
+    note("CGPoint NSValue or CAKeyframeAnimation unavailable");
+    return false;
   }
 
-  // If Jinsb exits unexpectedly, SpringBoard hides the emitter itself.
-  whenGone(snowEmitter, "setHidden:", 1);
+  animation.setValues_([
+    point([x0, y0]),
+    point([x1, y1]),
+    point([x1, y2])
+  ]);
+  animation.setKeyTimes_([0, 0.5, 1]);
+  animation.setCalculationMode_("linear");
+  animation.setDuration_(10.0);
+  animation.setRepeatCount_(0.0);
+  animation.setRemovedOnCompletion_(false);
+  animation.setFillMode_("forwards");
+  layer.addAnimation_forKey_(animation, "snow-fall-once");
+
+  flakeLayer = layer;
+  // If Jinsb exits unexpectedly, SpringBoard hides this test layer.
+  whenGone(flakeLayer, "setHidden:", 1);
+
+  note("one flake attached; hostBounds=" + String(hostBounds)
+    + " path=(" + x0 + "," + y0 + ")->(" + x1 + "," + y1
+    + ")->(" + x1 + "," + y2 + ") duration=10s");
   return true;
 }
 
-
-function readLayerValue(layer, selector) {
-  try {
-    const value = layer[selector]();
-    try { return String(value); } catch (_) { return "<value not stringifiable>"; }
-  } catch (error) {
-    return "unavailable: " + String(error);
-  }
-}
-
-function readCellValue(cell, selector) {
-  try {
-    const value = cell[selector]();
-    try { return String(value); } catch (_) { return "<value not stringifiable>"; }
-  } catch (error) {
-    return "unavailable: " + String(error);
-  }
-}
-
-function readSublayerCount(layer) {
-  try {
-    const layers = layer.sublayers();
-    return layers ? String(layers.length) : "null";
-  } catch (error) {
-    return "unavailable: " + String(error);
-  }
-}
-
-function sameLayerObject(a, b) {
-  if (!a || !b) return false;
-  try {
-    return !!a.isEqual_(b);
-  } catch (error) {
-    probe("isEqual comparison unavailable: " + String(error));
-    return false;
-  }
-}
-
-function logGeometrySnapshot(window, hostLayer, bounds) {
-  // Emit plain strings one at a time. Avoid JSON.stringify on Objective-C bridge proxies.
-  log("[SnowTweak][Geometry] windowBounds=" + String(bounds));
-  log("[SnowTweak][Geometry] windowFrame=" + readLayerValue(window, "frame"));
-  log("[SnowTweak][Geometry] hostFrame=" + readLayerValue(hostLayer, "frame"));
-  log("[SnowTweak][Geometry] hostBounds=" + readLayerValue(hostLayer, "bounds"));
-  log("[SnowTweak][Geometry] hostPosition=" + readLayerValue(hostLayer, "position"));
-  log("[SnowTweak][Geometry] hostAnchorPoint=" + readLayerValue(hostLayer, "anchorPoint"));
-  log("[SnowTweak][Geometry] hostGeometryFlipped=" + readLayerValue(hostLayer, "isGeometryFlipped"));
-  log("[SnowTweak][Geometry] hostTransform=" + readLayerValue(hostLayer, "transform"));
-  log("[SnowTweak][Geometry] hostSublayerTransform=" + readLayerValue(hostLayer, "sublayerTransform"));
-  log("[SnowTweak][Geometry] emitterFrame=" + readLayerValue(snowEmitter, "frame"));
-  log("[SnowTweak][Geometry] emitterBounds=" + readLayerValue(snowEmitter, "bounds"));
-  log("[SnowTweak][Geometry] emitterPosition=" + readLayerValue(snowEmitter, "position"));
-  log("[SnowTweak][Geometry] emitterAnchorPoint=" + readLayerValue(snowEmitter, "anchorPoint"));
-  log("[SnowTweak][Geometry] emitterGeometryFlipped=" + readLayerValue(snowEmitter, "isGeometryFlipped"));
-  log("[SnowTweak][Geometry] emitterTransform=" + readLayerValue(snowEmitter, "transform"));
-  log("[SnowTweak][Geometry] emitterSublayerTransform=" + readLayerValue(snowEmitter, "sublayerTransform"));
-  log("[SnowTweak][Geometry] emitterPositionSetting=" + readLayerValue(snowEmitter, "emitterPosition"));
-  log("[SnowTweak][Geometry] emitterSizeSetting=" + readLayerValue(snowEmitter, "emitterSize"));
-}
-
-function attachOrResize(reason) {
+function attachOrRefresh(reason) {
   if (!running) return;
-  attachCallCount++;
-  if (reason === "start") {
-    probe("attachOrResize count=" + attachCallCount + " reason=start running=true emitterExists=" + String(!!snowEmitter));
-  }
   try {
     const window = findSpringBoardWindow();
     if (!window) {
-      if (!loggedNoWindow) {
-        log("[SnowTweak] No SpringBoard UIWindow is currently available; will retry.");
-        loggedNoWindow = true;
-      }
+      if (!loggedStart) note("no visible non-empty SpringBoard window yet");
+      loggedStart = true;
       return;
     }
 
-    const bounds = window.bounds();
-    if (!bounds || bounds.length < 4 || !(bounds[2] > 0) || !(bounds[3] > 0)) return;
+    const host = window.layer();
+    const bounds = host.bounds();
+    if (!bounds || bounds.length < 4) return;
+    const signature = String(bounds);
+    const sameHost = attachedHostLayer && !!host.isEqual_(attachedHostLayer);
+    if (sameHost && signature === attachedBoundsSignature && flakeLayer) return;
 
-    const hadEmitterBeforeAttach = !!snowEmitter;
-    if (!snowEmitter && !createEmitter()) return;
-
-    const hostLayer = window.layer();
-    const sameHostLayer = sameLayerObject(hostLayer, attachedHostLayer);
-    const windowChanged = !sameHostLayer;
-    const reusedEmitter = hadEmitterBeforeAttach;
-    if (windowChanged) {
-      if (attachedHostLayer) snowEmitter.removeFromSuperlayer();
-      hostLayer.addSublayer_(snowEmitter);
-      attachedWindow = window;
-      attachedHostLayer = hostLayer;
-      if (!loggedProbeAttached) {
-        probe("emitter added to selected UIWindow layer");
-        loggedProbeAttached = true;
-      }
-    }
-
-    snowEmitter.setFrame_(bounds);
-    snowEmitter.setEmitterPosition_([bounds[2] / 2, 0]);
-    snowEmitter.setEmitterSize_([bounds[2], 1]);
-    if (reason === "start" || windowChanged) {
-      probe("attach result count=" + attachCallCount
-        + " reason=" + String(reason || "unspecified")
-        + " reusedEmitter=" + String(reusedEmitter)
-        + " windowChanged=" + String(windowChanged)
-        + " sameHostLayer=" + String(sameHostLayer)
-        + " hostMasksToBounds=" + readLayerValue(hostLayer, "masksToBounds")
-        + " hostSublayers=" + readSublayerCount(hostLayer)
-        + " emitterSuperlayer=" + readLayerValue(snowEmitter, "superlayer")
-        + " emitterPosition=" + readLayerValue(snowEmitter, "emitterPosition")
-        + " emitterSize=" + readLayerValue(snowEmitter, "emitterSize"));
-    }
-    if (!loggedGeometry) {
-      probe("geometry snapshot starting");
-      logGeometrySnapshot(window, hostLayer, bounds);
-      loggedGeometry = true;
-    }
-    loggedNoWindow = false;
+    removeFlake();
+    attachedHostLayer = host;
+    attachedWindow = window;
+    attachedBoundsSignature = signature;
+    makeFlake(host, bounds);
+    loggedStart = true;
   } catch (error) {
-    log("[SnowTweak] Attach/resize failed safely:", String(error));
+    note("attach failed safely: " + String(error));
   }
 }
 
-function startSnow() {
-  startCallCount++;
-  probe("startSnow count=" + startCallCount + " emitterExists=" + String(!!snowEmitter)
-    + " watcherExists=" + String(!!windowWatcher));
+function startPrototype() {
   running = true;
-  attachOrResize("start");
-  if (!windowWatcher) windowWatcher = every(2, () => attachOrResize("watcher"));
+  attachOrRefresh("start");
+  if (!windowWatcher) windowWatcher = every(2, () => attachOrRefresh("watcher"));
 }
 
-function stopSnow() {
-  stopCallCount++;
-  const hostLayer = attachedHostLayer;
-  probe("stopSnow count=" + stopCallCount
-    + " emitterExists=" + String(!!snowEmitter)
-    + " parentBefore=" + readLayerValue(snowEmitter, "superlayer")
-    + " hostSublayersBefore=" + (hostLayer ? readSublayerCount(hostLayer) : "no-host"));
+function stopPrototype() {
   running = false;
   if (windowWatcher) {
     windowWatcher();
     windowWatcher = null;
   }
-  if (snowEmitter) snowEmitter.removeFromSuperlayer();
-  probe("stopSnow result count=" + stopCallCount
-    + " parentAfter=" + readLayerValue(snowEmitter, "superlayer")
-    + " hostSublayersAfter=" + (hostLayer ? readSublayerCount(hostLayer) : "no-host"));
-  attachedWindow = null;
+  removeFlake();
   attachedHostLayer = null;
+  attachedWindow = null;
+  attachedBoundsSignature = "";
+  note("stopped; prototype layer removed");
 }
 
-probe("script evaluated; starting SnowTweak");
-startSnow();
-onPrefs(() => configureEmitter());
+note("script evaluated");
+startPrototype();
 onSwitch(on => {
-  if (on) startSnow();
-  else stopSnow();
+  if (on) startPrototype();
+  else stopPrototype();
 });
