@@ -1132,6 +1132,582 @@ const probe2 = (function () {
 })();
 // ===== END PROBE2 v5 =====
 
+// ===== BEGIN PROTO17 P0 (read-only sibling-order observation) =====
+// Observation only. This block never mutates host state: it reads the view
+// description, superview, subviews and frame, and it only writes log lines.
+// Bounded window: 90 ticks at 2 s, then it stops itself.
+// It also stops early on a read failure, on a contradictory object identity,
+// or when no host can be resolved for NO_HOST_LIMIT consecutive ticks.
+//
+// Every field below is derived from the object description, which is the only
+// read already proven on this device: folder UUID, currentPageIndex and
+// contentVisibility all appear inside the SBRootFolderView description, so no
+// unproven selector (folder(), currentPageIndex(), contentVisibility()) is used.
+const proto17 = (function () {
+  let active = false;
+  let cancelHandles = [];
+  let generation = 0;
+  let tickCount = 0;
+
+  const MAX_TICKS = 90;
+  const TICK_SECONDS = 2;
+  const SILENCE_TICKS = 3;
+  const NO_HOST_LIMIT = 10;
+
+  // Observation memory of the current epoch. Nothing here is ever written back
+  // to the host.
+  let epochOrder = "";
+  let haveEpoch = false;
+
+  let lastParent = "";
+  let lastFolder = "";
+  let lastPage = "?";
+  let lastVis = "";
+  let lastOrder = "";
+  let lastFlakePtrs = "";
+  let lastNonFlake = "";
+
+  let violationStreak = 0;
+  let totalViolations = 0;
+  let silentTicks = 0;
+  let noHostTicks = 0;
+  let epochs = 0;
+  let selfTestState = 0; // 0 = pending, 1 = passed, 2 = failed
+
+  // Container cache: resolved once per epoch and invalidated as soon as the
+  // cached object stops being one of the parent's children.
+  let containerPtr = "";
+  let containerView = null;
+
+  function note17(message) {
+    try { note("PROTO17 " + message); } catch (_) {}
+  }
+
+  function textOf(view) {
+    try {
+      if (!view) return "";
+      return String(view);
+    } catch (_) { return ""; }
+  }
+
+  function ptrIn(text) {
+    const m = /0x[0-9a-fA-F]+/.exec(text || "");
+    return m ? m[0].toLowerCase() : "";
+  }
+
+  function classIn(text) {
+    const m = /^<([^:;>]+)/.exec(text || "");
+    return m ? m[1] : "?";
+  }
+
+  function folderIn(text) {
+    const m = /uniqueIdentifier:\s*([0-9A-Fa-f-]{8,})/.exec(text || "");
+    return m ? m[1] : "?";
+  }
+
+  function pageIn(text) {
+    const m = /currentPageIndex:\s*(-?\d+)/.exec(text || "");
+    return m ? m[1] : "?";
+  }
+
+  // contentVisibility is printed by the icon scroll view itself, which is the
+  // first child of the container, so one child read per tick is enough.
+  function visibilityIn(text) {
+    const re = /contentVisibility:\s*([A-Za-z]+)/g;
+    const seen = [];
+    let m = re.exec(text || "");
+    while (m) {
+      if (seen.indexOf(m[1]) < 0) seen.push(m[1]);
+      m = re.exec(text || "");
+    }
+    return seen.length ? seen.join("|") : "?";
+  }
+
+  function visibilityOfContainer(view, textCached) {
+    if (!view) return "?";
+    let kids = [];
+    try { kids = readChildren(view); } catch (_) { return "?"; }
+    for (let i = 0; i < kids.length && i < 3; i++) {
+      const v = visibilityIn(textCached(kids[i]));
+      if (v !== "?") return v;
+    }
+    return "?";
+  }
+
+  function frameOf(view) {
+    try {
+      const f = view.frame();
+      if (f && f.length >= 4)
+        return [Number(f[0]), Number(f[1]), Number(f[2]), Number(f[3])];
+    } catch (_) {}
+    return null;
+  }
+
+  function readChildren(view) {
+    const list = view.subviews();
+    if (!list) return [];
+    const out = [];
+    for (let i = 0; i < list.length; i++) out.push(list[i]);
+    return out;
+  }
+
+  // A stale proxy can fail on superview(); treat that as "not attached" rather
+  // than as a structural error.
+  function parentOf(view) {
+    try { return view.superview() || null; } catch (_) { return null; }
+  }
+
+  // The icon content container is a sibling that owns both an icon scroll view
+  // and the dock view. Identified by the class names of its children, never by
+  // index, because the defect under study is exactly that its index moves.
+  function looksLikeContainer(view) {
+    let kids = [];
+    try { kids = readChildren(view); } catch (_) { return false; }
+    let icon = false;
+    let dock = false;
+    for (let i = 0; i < kids.length; i++) {
+      const name = classIn(textOf(kids[i]));
+      if (name.indexOf("IconScrollView") >= 0 || name.indexOf("IconContent") >= 0) icon = true;
+      if (name.indexOf("DockView") >= 0) dock = true;
+    }
+    return icon && dock;
+  }
+
+  function orderName(fIdx) {
+    const pairs = [];
+    for (let i = 0; i < fIdx.length; i++) pairs.push([fIdx[i], i]);
+    pairs.sort(function (a, b) { return a[0] - b[0]; });
+    let s = "";
+    for (let i = 0; i < pairs.length; i++) s += "f" + pairs[i][1];
+    return s;
+  }
+
+  function contiguous(fIdx) {
+    if (fIdx.length !== 6) return false;
+    let min = fIdx[0];
+    let max = fIdx[0];
+    for (let i = 1; i < fIdx.length; i++) {
+      if (fIdx[i] < min) min = fIdx[i];
+      if (fIdx[i] > max) max = fIdx[i];
+    }
+    return (max - min) === 5;
+  }
+
+  function dumpSiblings(records, label, siblings, fIdx, containerP, ptrAt) {
+    records.push("SIBLINGS_BEGIN " + label + " count=" + siblings.length);
+    for (let j = 0; j < siblings.length; j++) {
+      const p = ptrAt(j);
+      let role = "other";
+      if (fIdx.indexOf(j) >= 0) role = "flake";
+      else if (containerP && p === containerP) role = "container";
+      const f = frameOf(siblings[j]);
+      records.push("  " + j + ":role=" + role + ",ptr=" + (p || "?")
+        + ",class=" + classIn(textOf(siblings[j]))
+        + ",frame=" + (f ? f.join(",") : "unavailable"));
+    }
+    records.push("SIBLINGS_END");
+  }
+
+  // ---- identity self-test, run once per start -------------------------
+  // Two independent superview() calls must resolve to the same object, and the
+  // same object must be reachable from its parent's child list. A same(a, a)
+  // check alone would prove nothing.
+  function runSelfTest(first, parent, siblings, ptrAt) {
+    let p1 = parentOf(first);
+    let p2 = parentOf(first);
+    const stable = !!(p1 && p2 && ptrIn(textOf(p1)) === ptrIn(textOf(p2)));
+    let roundTrip = -1;
+    for (let j = 0; j < siblings.length; j++) {
+      if (ptrAt(j) === ptrIn(textOf(first))) { roundTrip = j; break; }
+    }
+    const ok = stable && roundTrip >= 0;
+    const line = "IDENTITY_SELFTEST stableSuperview=" + (stable ? 1 : 0)
+      + " crossPathSame=" + (roundTrip >= 0 ? 1 : 0)
+      + "(index=" + roundTrip + ")";
+    return { ok: ok, line: line };
+  }
+
+  // ---- one observation pass (pure read) -------------------------------
+  function observe() {
+    const records = [];
+    const textCache = new Map();
+
+    function textCached(view) {
+      if (!view) return "";
+      if (textCache.has(view)) return textCache.get(view);
+      const t = textOf(view);
+      textCache.set(view, t);
+      return t;
+    }
+
+    function ptrCached(view) {
+      return ptrIn(textCached(view));
+    }
+
+    const liveFlakes = [];
+    const livePtrs = [];
+    let declared = 0;
+    try { declared = flakeViews.length; } catch (_) { declared = 0; }
+
+    for (let i = 0; i < declared; i++) {
+      let v = null;
+      try { v = flakeViews[i] || null; } catch (_) { v = null; }
+      if (!v) continue;
+      if (!parentOf(v)) continue;
+      liveFlakes.push(v);
+      livePtrs.push(ptrCached(v));
+    }
+
+    if (!liveFlakes.length) {
+      records.push("flakes=0/" + declared + " no-attached-flakes");
+      return { absent: true, detail: records.join("\n") };
+    }
+
+    const parent = parentOf(liveFlakes[0]);
+    if (!parent) {
+      records.push("flakes=" + liveFlakes.length + "/" + declared + " parent-unreadable");
+      return { absent: true, detail: records.join("\n") };
+    }
+
+    const parentText = textCached(parent);
+    const parentPtr = ptrIn(parentText);
+
+    // Identity contradiction: several objects, but they no longer share one
+    // parent. This is a real error, not an event, so it stops the window.
+    for (let i = 1; i < liveFlakes.length; i++) {
+      const other = parentOf(liveFlakes[i]);
+      if (!other || ptrCached(other) !== parentPtr) {
+        return {
+          inconsistent: true,
+          reason: "flakes-share-different-parents",
+          detail: "flake#" + i + " parent=" + (ptrCached(other) || "none")
+            + " flake#0 parent=" + parentPtr
+        };
+      }
+    }
+
+    const siblings = readChildren(parent);
+
+    function ptrAt(j) {
+      return ptrCached(siblings[j]);
+    }
+
+    const fIdx = [];
+    for (let i = 0; i < liveFlakes.length; i++) {
+      let at = -1;
+      for (let j = 0; j < siblings.length; j++) {
+        if (ptrAt(j) === livePtrs[i]) { at = j; break; }
+      }
+      if (at < 0) {
+        return {
+          inconsistent: true,
+          reason: "flake-missing-from-parent-siblings",
+          detail: "flake#" + i + " ptr=" + livePtrs[i]
+            + " siblingCount=" + siblings.length
+        };
+      }
+      fIdx.push(at);
+    }
+
+    for (let a = 0; a < fIdx.length; a++) {
+      for (let b = a + 1; b < fIdx.length; b++) {
+        if (fIdx[a] === fIdx[b]) {
+          return {
+            inconsistent: true,
+            reason: "duplicate-sibling-slot",
+            detail: "index " + fIdx[a] + " claimed by flake#" + a + " and flake#" + b
+          };
+        }
+      }
+    }
+
+    if (selfTestState === 0) {
+      const st = runSelfTest(liveFlakes[0], parent, siblings, ptrAt);
+      selfTestState = st.ok ? 1 : 2;
+      records.push(st.line);
+      if (!st.ok) {
+        return {
+          inconsistent: true,
+          reason: "identity-selftest-failed",
+          detail: st.line
+        };
+      }
+    }
+
+    // ---- container: cached, re-resolved on invalidation or ambiguity ----
+    let containerOk = false;
+    if (containerView) {
+      for (let j = 0; j < siblings.length; j++) {
+        if (ptrAt(j) === containerPtr) { containerOk = true; break; }
+      }
+    }
+    if (!containerOk) {
+      let found = null;
+      let count = 0;
+      for (let j = 0; j < siblings.length; j++) {
+        const p = ptrAt(j);
+        if (!p || livePtrs.indexOf(p) >= 0) continue;
+        if (!looksLikeContainer(siblings[j])) continue;
+        count++;
+        found = siblings[j];
+      }
+      containerView = (count === 1) ? found : null;
+      containerPtr = found ? ptrCached(found) : "";
+      if (count > 1) {
+        containerPtr = "";
+        records.push("CONTAINER_AMBIGUOUS candidates=" + count
+          + "; belowC is reported as unknown");
+      }
+    }
+
+    let cIndex = -1;
+    if (containerPtr) {
+      for (let j = 0; j < siblings.length; j++) {
+        if (ptrAt(j) === containerPtr) { cIndex = j; break; }
+      }
+    }
+
+    const nonFlake = [];
+    for (let j = 0; j < siblings.length; j++) {
+      if (fIdx.indexOf(j) >= 0) continue;
+      nonFlake.push(ptrAt(j));
+    }
+
+    const order = orderName(fIdx);
+    const contig = contiguous(fIdx);
+    let belowC = null;
+    if (cIndex >= 0) {
+      let maxFlake = fIdx[0];
+      for (let i = 1; i < fIdx.length; i++) if (fIdx[i] > maxFlake) maxFlake = fIdx[i];
+      belowC = maxFlake < cIndex;
+    }
+
+    const folder = folderIn(parentText);
+    const page = pageIn(parentText);
+    const vis = visibilityOfContainer(containerView, textCached);
+
+    // ---- transition classification (observation only) -----------------
+    let transition = "none";
+    if (!haveEpoch) {
+      transition = "epoch-first";
+    } else if (parentPtr !== lastParent) {
+      transition = "parent";
+    } else if (livePtrs.join(",") !== lastFlakePtrs) {
+      transition = "rebuild";
+    } else if (folder !== lastFolder) {
+      transition = "folder";
+    } else if (page !== lastPage) {
+      transition = "page";
+    } else if (vis !== lastVis) {
+      transition = "visibility";
+    } else if (order !== lastOrder) {
+      transition = "order";
+    } else if (nonFlake.join(",") !== lastNonFlake) {
+      transition = "nonflake";
+    }
+
+    // A context change adopts a new baseline and goes quiet for a few ticks, so
+    // the transition itself can never be counted as a violation. Page and
+    // visibility changes are transitions too: the real defect happens during
+    // one, and counting the first tick after a swipe would blame the swipe.
+    if (transition === "epoch-first" || transition === "parent"
+      || transition === "rebuild" || transition === "folder"
+      || transition === "page" || transition === "visibility") {
+      epochs++;
+      epochOrder = order;
+      haveEpoch = true;
+      silentTicks = SILENCE_TICKS;
+      violationStreak = 0;
+      records.push("EPOCH#" + epochs + " transition=" + transition
+        + " parent=" + parentPtr + " folder=" + folder
+        + " baselineOrder=" + order);
+      dumpSiblings(records, "epoch=" + epochs, siblings, fIdx, containerPtr, ptrAt);
+    }
+
+    let violated = false;
+    let counted = false;
+    let wasSilent = false;
+    if (silentTicks > 0) {
+      // The transition tick itself and the two after it never count.
+      wasSilent = true;
+      silentTicks--;
+    } else if (belowC === false) {
+      violated = true;
+      counted = true;
+      violationStreak++;
+      totalViolations++;
+    } else if (belowC === true) {
+      violationStreak = 0;
+    }
+
+    if (counted && violationStreak === 1) {
+      records.push("VIOLATION_BEGIN streak=1 total=" + totalViolations
+        + " container=" + (containerPtr || "?") + " cIndex=" + cIndex);
+      dumpSiblings(records, "violation=" + totalViolations, siblings, fIdx, containerPtr, ptrAt);
+    }
+
+    const orderOK = haveEpoch ? (order === epochOrder) : true;
+
+    lastParent = parentPtr;
+    lastFolder = folder;
+    lastPage = page;
+    lastVis = vis;
+    lastOrder = order;
+    lastFlakePtrs = livePtrs.join(",");
+    lastNonFlake = nonFlake.join(",");
+    noHostTicks = 0;
+
+    const lines = [];
+    lines.push("tick=" + tickCount + "/" + MAX_TICKS + " gen=" + generation
+      + " state=" + (wasSilent ? "SILENCE" : "OBSERVE")
+      + " silentLeft=" + silentTicks
+      + " streak=" + violationStreak + " total=" + totalViolations);
+    lines.push("  parent=" + parentPtr + " class=" + classIn(parentText)
+      + " folder=" + folder + " page=" + page + " vis=" + vis
+      + " siblings=" + siblings.length);
+    lines.push("  container=" + (containerPtr || "?") + " cIndex=" + cIndex
+      + " flakes=" + liveFlakes.length + "/" + declared
+      + " idx=[" + fIdx.join(",") + "] order=" + order
+      + " orderOK=" + (orderOK ? 1 : 0) + " baseline=" + (epochOrder || "?"));
+    lines.push("  nonFlake=[" + nonFlake.join(",") + "] len=" + nonFlake.length);
+    lines.push("  flags belowC=" + (belowC === null ? "?" : (belowC ? 1 : 0))
+      + " contig=" + (contig ? 1 : 0) + " violated=" + (violated ? 1 : 0)
+      + " transition=" + transition + " silenceAfter=" + silentTicks);
+
+    if (records.length) lines.push("  detail:\n" + records.join("\n"));
+
+    return { detail: lines.join("\n") };
+  }
+
+  // ---- driver ---------------------------------------------------------
+  function tick(myGen) {
+    if (!active || myGen !== generation) return;
+    tickCount++;
+
+    let result = null;
+    try {
+      result = observe();
+    } catch (e) {
+      // A throwing read is a hard stop: a partially observed tick would look
+      // like a clean sample even though nothing was actually compared.
+      note17("FAILED read-error tick=" + tickCount + " gen=" + generation
+        + " detail=" + String(e));
+      stop("read-error");
+      return;
+    }
+
+    if (result.inconsistent) {
+      note17("FAILED identity-inconsistent tick=" + tickCount + " gen=" + generation
+        + " reason=" + result.reason + " detail=" + result.detail);
+      stop("identity-inconsistent");
+      return;
+    }
+
+    if (result.absent) {
+      noHostTicks++;
+      if (noHostTicks === 1 || noHostTicks === NO_HOST_LIMIT) {
+        note17("sample=" + tickCount + "/" + MAX_TICKS + " " + result.detail
+          + " noHostTicks=" + noHostTicks + "/" + NO_HOST_LIMIT);
+      }
+      if (noHostTicks >= NO_HOST_LIMIT) {
+        stop("no-host");
+        return;
+      }
+      if (tickCount >= MAX_TICKS) stop("window-complete");
+      return;
+    }
+
+    note17("p0 " + result.detail);
+
+    if (tickCount >= MAX_TICKS) stop("window-complete");
+  }
+
+  function normalizeCancel(handle) {
+    if (typeof handle === "function") return handle;
+    if (handle && typeof handle.cancel === "function") {
+      return function () { handle.cancel(); };
+    }
+    return null;
+  }
+
+  function start() {
+    if (active) return;
+
+    generation++;
+    const myGen = generation;
+
+    active = true;
+    tickCount = 0;
+    epochOrder = "";
+    haveEpoch = false;
+    lastParent = "";
+    lastFolder = "";
+    lastPage = "?";
+    lastVis = "";
+    lastOrder = "";
+    lastFlakePtrs = "";
+    lastNonFlake = "";
+    violationStreak = 0;
+    totalViolations = 0;
+    silentTicks = 0;
+    noHostTicks = 0;
+    epochs = 0;
+    selfTestState = 0;
+    containerPtr = "";
+    containerView = null;
+
+    try {
+      const handle = every(TICK_SECONDS, function () { tick(myGen); });
+      const cancel = normalizeCancel(handle);
+
+      if (cancel) {
+        cancelHandles.push(cancel);
+        note17("timer-started gen=" + myGen
+          + " interval=" + TICK_SECONDS + "s maxTicks=" + MAX_TICKS
+          + " handleKind=" + (typeof handle === "function" ? "function" : "object.cancel")
+          + " pending=" + cancelHandles.length);
+      } else {
+        active = false;
+        note17("timer-start-failed: unsupported cancel handle kind="
+          + typeof handle + " gen=" + myGen);
+      }
+    } catch (e) {
+      active = false;
+      note17("timer-start-failed: " + String(e) + " gen=" + myGen);
+    }
+  }
+
+  function stop(reason) {
+    const wasActive = active;
+    active = false;
+    generation++; // any outstanding closure is dead from here on
+
+    const pending = cancelHandles;
+    cancelHandles = [];
+
+    for (let i = 0; i < pending.length; i++) {
+      try {
+        pending[i]();
+      } catch (e) {
+        cancelHandles.push(pending[i]); // never drop a handle on failure
+        note17("timer-cancel-error: " + String(e) + "; handle kept");
+      }
+    }
+
+    note17("stop() reason=" + (reason || "manual") + " gen=" + generation
+      + " wasActive=" + (wasActive ? 1 : 0)
+      + " ticks=" + tickCount + " totalViolations=" + totalViolations
+      + " streak=" + violationStreak + " epochs=" + epochs
+      + " keptHandles=" + cancelHandles.length
+      + " window=" + MAX_TICKS);
+
+    return { ticks: tickCount, totalViolations: totalViolations };
+  }
+
+  return { start: start, stop: stop };
+})();
+// ===== END PROTO17 P0 =====
+
 function startPrototype() {
   running = true;
   startGlassDiagnostics();
@@ -1139,6 +1715,11 @@ function startPrototype() {
   // Probe 2 (read-only): start the sibling-order sampler once the host is attached.
   try { probe2.start(); } catch (e) {
     try { note("PROBE2 start isolated error: " + String(e)); } catch (_) {}
+  }
+  // Proto 17 P0 (read-only observation): start after the host is attached
+  // and after Probe 2, so the first tick can see the six flakes.
+  try { proto17.start(); } catch (e) {
+    try { note("PROTO17 start isolated error: " + String(e)); } catch (_) {}
   }
   if (!windowWatcher) {
     watcherAttempts = 0;
@@ -1170,6 +1751,10 @@ function stopPrototype() {
   // Probe 2 (read-only): stop the sampler before any host cleanup runs.
   try { probe2.stop(); } catch (e) {
     try { note("PROBE2 stop isolated error: " + String(e)); } catch (_) {}
+  }
+  // Proto 17 P0: stop the observer before any host cleanup runs.
+  try { proto17.stop("stop-prototype"); } catch (e) {
+    try { note("PROTO17 stop isolated error: " + String(e)); } catch (_) {}
   }
   if (windowWatcher) {
     windowWatcher();

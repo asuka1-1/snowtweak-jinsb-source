@@ -1,68 +1,65 @@
-# SnowTweak — proto.16 diagnostic build 0.1.0-proto.16
+# SnowTweak — proto.17 P0 read-only observer 0.1.0-proto.17
 
-This branch (`proto16-probe2-sibling-order`) is the proto.15 package plus one
-**read-only** diagnostic: the Probe 2 v6 sibling-order sampler. The snowfall
+This branch (`proto17-p0-readonly`) is the proto.16 package plus **one**
+addition: the proto.17 P0 sibling-order observer. It is read-only. The snowfall
 payload, host selection, insertion order, keyframes, tint, alpha, lifecycle and
-watcher are byte-identical to proto.15 — and proto.15's script was itself copied
-byte-for-byte from the device-verified proto.13 package.
+watcher are byte-identical to proto.16, which is itself proto.15 plus the
+Probe 2 sampler.
 
 > Status: **not device verified**. proto.13 remains the known-good rollback
-> point. Nothing here has been installed, published, or pushed.
+> point. Nothing here has been installed, published or pushed.
 
 ## What this branch adds
 
 Three pure insertions into the embedded script, and nothing else:
 
-1. the Probe 2 v6 block, placed immediately before `function startPrototype()`;
-2. a guarded `probe2.start()` right after `attachOrRefresh("start");` — so the
-   first sample is guaranteed to happen after the six flakes exist;
-3. a guarded `probe2.stop()` right after `stopGlassDiagnostics();` and before
-   `removeFlakes();` — so the sampler is terminated before any host cleanup.
+1. the `const proto17 = (function () { … })();` block, placed after the Probe 2
+   block and immediately before `function startPrototype()`;
+2. a guarded `proto17.start()` inside `startPrototype()`, after
+   `attachOrRefresh("start");` and after `probe2.start()` — so the first tick
+   always happens after the six flakes exist;
+3. a guarded `proto17.stop("stop-prototype")` inside `stopPrototype()`, after
+   `probe2.stop()` and before the watcher cancel and `removeFlakes();` — so the
+   observer is terminated before any host cleanup runs.
 
-Both call sites are wrapped in `try { … } catch (e) { note("PROBE2 … isolated
-error: " + String(e)); }`, so a failing probe cannot break start or stop.
+Both call sites are wrapped in
+`try { … } catch (e) { note("PROTO17 … isolated error: " + String(e)); }`, so a
+failing observer cannot break start or stop.
 
-The probe installs **no hooks** and performs **no view, layer, animation, frame,
-alpha, tint or hierarchy write**. It only reads.
+The observer installs **no hooks**, arms **one** timer, and performs **no view,
+layer, animation, frame, alpha, tint or hierarchy write**. Everything it reports
+comes from reading the object description, `superview()`, `subviews()` and
+`frame()`.
 
-## What changed in the metadata
+## Bounded window
 
-- `version`: `0.1.0-proto.15` → `0.1.0-proto.16`
-- `description`: one sentence appended about the sampler
-- `packages/com.snowtweak.jinsb.keyframe-proto-0.1.0-proto.16.json`: new manifest
-- `source/tweaks/SnowTweak/tweak.js` and its `package.json`: kept in sync
+| Property | Value |
+|---|---|
+| interval | 2 s |
+| window | 90 ticks (about 180 s), then it stops itself with `reason=window-complete` |
+| transition silence | 3 ticks after a parent / rebuild / folder / page / visibility change |
+| violation counting | a tick counts only outside the silence window |
+| no-host limit | 10 consecutive ticks without a resolvable parent → `reason=no-host` |
 
 ## What to look for on the device
 
-The probe samples every 2 s, 30 times, then stops itself.
-
 | Log line | Meaning |
 |---|---|
-| `PROBE2 timer-started gen=1 handleKind=…` | the timer was armed; `handleKind` reports whether `every()` returned a function or an object with `.cancel()` |
-| `PROBE2 sample=1 changed=1` | first snapshot, followed by the full hierarchy listing |
-| `flakes=6/6` | all six flake views are attached to a parent |
-| `deviceUnits=ok` / `out-of-range` / `unavailable` | whether `device.width/height` could be read and interpreted as points; anything other than `ok` skips the full-screen scan instead of guessing |
-| `IDENTITY_SELFTEST_END ok=true` | the three-way identity self-test passed (same object via another bridge path, two flakes distinct, two `superview()` calls equal) |
-| `PARENT#n`, `FLAKE#f siblingIndex=i/…`, `SIBLINGS_BEGIN`, `FULLSCREEN_SIBLING_INDICES=[…]` | the structural snapshot; compare `SIBLINGS_BEGIN` blocks between samples to see who changed index |
-| `PROBE2 FAILED identity-pointer-incomplete` | a pointer could not be extracted, so the sibling order could not be verified — the sample is abandoned rather than downgraded to `order=na` |
-| `PROBE2 FAILED sibling-order-unreadable` | `parent.subviews()` threw; the sample is abandoned |
-| `PROBE2 FAILED identity-selftest-failed` | the identity self-test failed; sampling stops |
-| `PROBE2 sample=N SAMPLE-ERROR <text> gen=…` | the sample itself threw (for example `device` is not defined) — diagnostics only, snow is unaffected; it never borrows the `changed=0/1` channel |
-| `PROBE2 stop() gen=… keptHandles=…` | sampler terminated; `keptHandles` is non-zero only if a cancel call itself failed |
+| `PROTO17 timer-started gen=1 interval=2s maxTicks=90 handleKind=…` | the timer was armed; `handleKind` reports whether `every()` returned a function or an object with `.cancel()` |
+| `PROTO17 p0 tick=N/90 … state=OBSERVE` | one observation tick, followed by four evidence lines |
+| `  parent=0x… class=SBRootFolderView folder=<uuid> page=<n> vis=<v> siblings=<n>` | the shared parent, its folder UUID, page index and what the icon scroll view reports for `contentVisibility` |
+| `  container=0x… cIndex=<n> flakes=6/6 idx=[…] order=<f…> orderOK=<0/1> baseline=<f…>` | the icon content container and where each of the six flakes sits |
+| `  nonFlake=[0x…,…] len=<n>` | the complete ordered pointer list of the non-flake siblings: this is what must never be reordered |
+| `  flags belowC=<0/1/?> contig=<0/1> violated=<0/1> transition=<…>` | `belowC=1` means all six flakes are drawn under the icon container, i.e. healthy |
+| `order=f5f4f3f2f1f0` | the real device order: the script inserts all six at `insertIndex`, so the last one inserted ends up first |
+| `EPOCH#n transition=…` + `SIBLINGS_BEGIN … SIBLINGS_END` | a context change, followed by a full sibling dump with `role=flake/container/other` |
+| `VIOLATION_BEGIN streak=1 total=…` + `SIBLINGS_BEGIN …` | the first tick of a violation streak, with the exact sibling list at that moment |
+| `PROTO17 FAILED read-error …` | a read threw; the window stops instead of reporting a half-observed tick |
+| `PROTO17 FAILED identity-inconsistent … reason=…` | contradictory identity (`flakes-share-different-parents`, `flake-missing-from-parent-siblings`, `duplicate-sibling-slot`, `identity-selftest-failed`); the window stops |
+| `PROTO17 stop() reason=… ticks=… totalViolations=… keptHandles=…` | observer terminated; `keptHandles` is non-zero only if a cancel call itself failed |
 
-## How a throwing sample is reported
-
-A sample that throws is reported as `PROBE2 sample=N SAMPLE-ERROR <text> gen=…`,
-and **every** failing sample prints its own line — 30 attempts produce 30 error
-lines, each carrying the concrete exception text.
-
-An error never borrows the `changed=0`/`changed=1` channel and never enters
-`lastSignature`. A session that starts failing and then recovers therefore
-returns to `changed=0` on the first healthy sample instead of a spurious
-`changed=1`.
-
-Read the sample count before trusting a `changed=0` run: if the run reports
-`SAMPLE-ERROR` lines, the sampler never produced a comparable signature.
+`belowC` is reported as `?` when the container cannot be identified uniquely
+(`CONTAINER_AMBIGUOUS`), and it is never guessed.
 
 ## Pre-publish validation
 
@@ -70,7 +67,7 @@ Run from the repository root:
 
 ```sh
 node tools/validate-jinsb-package.mjs \
-  packages/com.snowtweak.jinsb.keyframe-proto-0.1.0-proto.16.json \
+  packages/com.snowtweak.jinsb.keyframe-proto-0.1.0-proto.17.json \
   repo.json \
   source/tweaks/SnowTweak/package.json
 ```
@@ -79,19 +76,36 @@ The validator uses Node's `vm.Script` parser. It catches syntax errors before
 Jinsb receives the script, and checks version and exact script equality between
 the package manifest and repository index.
 
-## Byte identity with proto.15
+## Byte identity with proto.16
 
-The integration is insertion-only. Deleting the three recorded spans from the
-proto.16 script reproduces the proto.15 script byte-for-byte: 18877 characters
-removed, and both sides hash to
-`b5d27a101b3558cb1256c21edcf65133e2a57cbb8c803b0ae4cc01cae67b8547`. The same
-check covers `makeFlakes()`, `attachOrRefresh()`, the header constants and both
-prototype bodies.
+The integration is insertion-only: three spans, 19032 characters in total
+(18571 + 261 + 200). Deleting all three from the proto.17 script reproduces the
+proto.16 script byte-for-byte — 42988 characters, sha256
+`f6a36545ef2d495c1e9d0d16771736cce004a951f87dd45f52e515664849aa80`. The proto.17
+script itself is 62020 characters, sha256
+`0a61b3df9fb9f142ccab3eee6b6f83c20a790cab883da35705151496bca45931`.
+
+The same audit also confirms that `makeFlakes()`, `attachOrRefresh()`,
+`removeFlakes()`, the six `FLAKE_*` constants and the proto.16 Probe 2 block are
+unchanged, and that `startPrototype()` / `stopPrototype()` differ only by the
+appended call sites.
+
+## History — proto.16 diagnostic build
+
+proto.16 added the Probe 2 v6 read-only sibling-order sampler (30 samples, 2 s,
+`SAMPLE-ERROR` semantics). The probe and its log lines are untouched here; both
+samplers run side by side and must not be read as one transaction.
 
 ## History — proto.15 recovery build
 
 proto.15 restored the exact JavaScript snowfall payload from the device-verified
 proto.13 package: no host-selection, sibling-order, six-flake, keyframe, tint,
-alpha, lifecycle or watcher behavior changed, and no Liquid Glass changes were
-included. The proto.15 branch stays untouched at `2d2b01a` and remains the
-rollback point if this diagnostic build misbehaves.
+alpha, lifecycle or watcher behavior changed. The proto.15 branch stays untouched
+at `2d2b01a` and remains the rollback point if this diagnostic build misbehaves.
+
+## Out of scope for this branch
+
+P1 (dry-run planning) and P2 (the actual `insertSubview:atIndex:` repair) are
+**not** implemented. P2 stays frozen: the jinsb `every()` callback thread is
+unproven, and one pump round can time out, so six inserts cannot be assumed to
+land in a single main-thread transaction.

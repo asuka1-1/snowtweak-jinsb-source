@@ -1,8 +1,8 @@
 {
   "id": "com.snowtweak.jinsb.keyframe-proto",
   "name": "SnowTweak Keyframe Prototype",
-  "version": "0.1.0-proto.16",
+  "version": "0.1.0-proto.17",
   "author": "SnowTweak Reborn",
   "section": "Appearance",
-  "description": "Six white looping flakes; exact proto.13 snowfall payload, unchanged host gate, insertion order and keyframes. Adds the read-only Probe 2 sibling-order sampler (v6 sample-error semantics); no hooks, no view or animation changes."
+  "description": "Six white looping flakes; exact proto.13 snowfall payload, unchanged host gate, insertion order and keyframes. Adds the proto.17 P0 read-only sibling-order observer (90-tick window, transition silence, fail-stop on read error or identity contradiction); no hooks, no view or animation changes."
 }
