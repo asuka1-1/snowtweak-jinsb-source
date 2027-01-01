@@ -1,8 +1,8 @@
 {
   "id": "com.snowtweak.jinsb.keyframe-proto",
   "name": "SnowTweak Keyframe Prototype",
-  "version": "0.1.0-proto.5",
+  "version": "0.1.0-proto.6",
   "author": "SnowTweak Reborn",
   "section": "Appearance",
-  "description": "One-flake CAKeyframeAnimation proof of concept with per-gate SBRootFolderView diagnostics. Experimental and not device-verified."
+  "description": "One-flake CAKeyframeAnimation proof of concept with per-gate SBRootFolderView diagnostics and timed cleanup. Experimental and not device-verified."
 }
