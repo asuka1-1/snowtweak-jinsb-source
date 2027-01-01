@@ -1,4 +1,4 @@
-# SnowTweak — Keyframe Prototype 0.1.0-proto.1
+# SnowTweak — Keyframe Prototype 0.1.0-proto.2
 
 This is an isolated proof-of-concept branch. It does not replace or modify the existing alpha branches or the default branch.
 
@@ -8,6 +8,8 @@ This is an isolated proof-of-concept branch. It does not replace or modify the e
 - One `CAKeyframeAnimation` animating the layer's `position`.
 - Three explicit points in the selected SpringBoard host layer's coordinate space: above the top edge, mid-screen, and below the bottom edge.
 - A single 10-second downward pass with a deliberately small horizontal drift.
+- Host selection requires an active key window with a root view controller; there is no lowest-level fallback.
+- One-time candidate inventory logs visibility, key-window status, root-controller presence, level, and bounds.
 - Cleanup on switch-off and a 2-second window/bounds watcher.
 
 ## What it deliberately does not test
@@ -32,3 +34,8 @@ A further pointer audit found that `CGImage` is returned through a raw-pointer p
 ## Test scope
 
 SpringBoard Home Screen / desktop only. This is a diagnostic prototype, not a release package.
+
+
+## Host-window selection safeguard
+
+The Jinsb `views("UIWindow")` helper enumerates visible internal SpringBoard windows, not just a single desktop window. The earlier lowest-`windowLevel` heuristic was therefore unsafe. This prototype now fails closed unless a visible candidate reports both `isKeyWindow` and a non-null `rootViewController`; it logs a one-time candidate inventory and uses the lowest level only among candidates that pass those checks. This is a conservative selection heuristic, not proof that every iOS 27.2 SpringBoard configuration exposes the Home Screen window this way. Device validation is still required before relying on it.
