@@ -1,16 +1,16 @@
 {
  "name": "SnowTweak",
- "description": "Home Screen snowfall for Jinsb. Desktop only; not a lock-screen or in-app effect.",
+ "description": "主屏幕下雪。只画在图标后面，不拦触摸。",
  "packages": [
   {
    "id": "com.snowtweak.jinsb.snow",
    "name": "SnowTweak",
-   "version": "1.0.0",
+   "version": "2.0.0",
    "author": "SnowTweak Reborn",
-   "description": "White snowflakes falling on the Home Screen, behind the icons and the dock. Non-interactive. Lock Screen, Control Center, notifications, and other apps are not covered.",
+   "description": "主屏幕飘雪。雪花从屏幕外落下，大小和路径各不相同，画在图标和 Dock 后面，不拦触摸。不含锁屏和其他 App。",
    "section": "Appearance",
-   "file": "packages/com.snowtweak.jinsb.snow-1.0.0.json",
-   "sha256": "2b58cb6117b731971a107a861fdf5d261491f08bfa53d9d3eb990fbf459213f7"
+   "file": "packages/com.snowtweak.jinsb.snow-2.0.0.json",
+   "sha256": "c1b0e920ac3741b2eb15b27afd36e3f4bbfedb6e7f4dbc7804cb23bbdae80f52"
   }
  ]
 }

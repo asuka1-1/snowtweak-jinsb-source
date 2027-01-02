@@ -1,34 +1,23 @@
-# SnowTweak 1.0.0
+# SnowTweak 2.0.0
 
-Home Screen snowfall for Jinsb. Flakes are white, non-interactive, and drawn behind the icons and the dock.
+重新写过的主屏幕飘雪，不是之前那套诊断原型的延续。
 
-## Add this source in Jinsb
+## 在 Jinsb 里添加
 
 ```
 https://raw.githubusercontent.com/asuka1-1/snowtweak-jinsb-source/main/repo.json
 ```
 
-Refresh the source after this update. Do not use the GitHub `blob/` page as the source address.
+添加后刷新一次源。不要把 GitHub 的 `blob/` 网页当成源地址。
 
-## What it does
+## 这一版
 
-- Finds the visible key-window `SBRootFolderView`.
-- Inserts snowflakes below the icon lists and the dock. If that order cannot be proved, it attaches nothing.
-- Each flake is a `UIImageView` of the `snowflake` SF Symbol with one looping `CAKeyframeAnimation`.
-- Density (6–18), fall speed, and opacity are the package settings. A change rebuilds the flakes after a short pause.
-- Turning the tweak off removes the flakes. There are no hooks and no touch handling.
+- 雪花从屏幕上方进入，左右轻轻摆动后从下方离开。循环接缝在屏幕外。
+- 大小、快慢、相位都不一样，避免一起齐刷刷掉下来。
+- 只挂在主屏幕上，并且必须画在图标和 Dock 后面。做不到这一点就不显示。
+- 不拦触摸，没有钩子。
+- 雪量、下落速度、透明度可以改。关掉开关会把雪去掉。
 
-## What it does not do
+锁屏、控制中心和其他 App 不在这版里。发布时没有在真机上跑过。
 
-- Lock Screen, Control Center, notifications, and apps are out of scope.
-- It is not a `CAEmitterLayer` blizzard. Earlier emitter experiments were not finished.
-- This 1.0.0 package has not been installed on a phone by the build that published it. The host gate comes from the proto.13 path, which the repo recorded as the last device-verified snowfall. The flake count and the settings are new.
-
-## Files
-
-- `source/tweaks/SnowTweak/tweak.js` is the script.
-- `source/tweaks/SnowTweak/package.json` is the metadata.
-- `packages/com.snowtweak.jinsb.snow-1.0.0.json` is the file Jinsb downloads.
-- `repo.json` records the SHA-256 of that file's exact bytes.
-
-Older alpha packages were removed from this branch so the source lists one tweak.
+`repo.json` 里的 SHA-256 是安装包文件的原始字节，不是 Git blob SHA。

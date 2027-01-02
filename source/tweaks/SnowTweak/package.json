@@ -1,35 +1,35 @@
 {
   "id": "com.snowtweak.jinsb.snow",
   "name": "SnowTweak",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "author": "SnowTweak Reborn",
   "section": "Appearance",
-  "description": "White snowflakes falling on the Home Screen, behind the icons and the dock. Non-interactive. Lock Screen, Control Center, notifications, and other apps are not covered.",
+  "description": "主屏幕飘雪。雪花从屏幕外落下，大小和路径各不相同，画在图标和 Dock 后面，不拦触摸。不含锁屏和其他 App。",
   "prefs": [
     {
       "key": "density",
-      "title": "Snow density",
+      "title": "雪量",
       "kind": "slider",
-      "default": 12,
-      "min": 6,
-      "max": 18,
-      "step": 3
+      "default": 14,
+      "min": 8,
+      "max": 20,
+      "step": 2
     },
     {
       "key": "speed",
-      "title": "Fall speed",
+      "title": "下落速度",
       "kind": "slider",
       "default": 1,
-      "min": 0.4,
+      "min": 0.5,
       "max": 2,
       "step": 0.1
     },
     {
       "key": "opacity",
-      "title": "Opacity",
+      "title": "透明度",
       "kind": "slider",
-      "default": 0.85,
-      "min": 0.2,
+      "default": 0.8,
+      "min": 0.35,
       "max": 1,
       "step": 0.05
     }
