@@ -1,4 +1,4 @@
 {
-  "name": "SnowTweak Lab",
-  "description": "Experimental native Core Animation snowfall for Jinsb."
+  "name": "SnowTweak",
+  "description": "Home Screen snowfall for Jinsb. Desktop only; not a lock-screen or in-app effect."
 }

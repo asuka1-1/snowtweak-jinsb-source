@@ -1,6 +1,6 @@
-# SnowTweak for Jinsb — Alpha 0.1.0
+# SnowTweak 1.0.0
 
-This is a dedicated public Jinsb source for the experimental SnowTweak native Core Animation snowfall prototype.
+Home Screen snowfall for Jinsb. Flakes are white, non-interactive, and drawn behind the icons and the dock.
 
 ## Add this source in Jinsb
 
@@ -8,40 +8,27 @@ This is a dedicated public Jinsb source for the experimental SnowTweak native Co
 https://raw.githubusercontent.com/asuka1-1/snowtweak-jinsb-source/main/repo.json
 ```
 
-The repository root contains the generated `repo.json` index and its package JSON under `packages/`. The editable source is preserved under `source/`.
+Refresh the source after this update. Do not use the GitHub `blob/` page as the source address.
 
-## Scope and limitations
+## What it does
 
-- Alpha prototype; not a verified release.
-- SpringBoard Home Screen / desktop only.
-- No claim of Lock Screen, Control Center, notifications, or third-party app coverage.
-- Uses Jinsb's JavaScript source interface and native Core Animation `CAEmitterLayer`; it does not load a standalone Theos `.dylib`.
-- Runtime behavior, symbol rendering, window selection, and cleanup still require testing on the exact device and iOS build.
-- The CALayer is non-interactive; source-level design does not intercept touches.
-- If the SF Symbol or emitter API is unavailable, the script logs and does not attach an empty overlay.
+- Finds the visible key-window `SBRootFolderView`.
+- Inserts snowflakes below the icon lists and the dock. If that order cannot be proved, it attaches nothing.
+- Each flake is a `UIImageView` of the `snowflake` SF Symbol with one looping `CAKeyframeAnimation`.
+- Density (6–18), fall speed, and opacity are the package settings. A change rebuilds the flakes after a short pause.
+- Turning the tweak off removes the flakes. There are no hooks and no touch handling.
 
-## Package settings
+## What it does not do
 
-- Snow density: 1–8 (default 4)
-- Fall speed: 0.4–2 (default 1)
-- Opacity: 0.2–1 (default 0.85)
+- Lock Screen, Control Center, notifications, and apps are out of scope.
+- It is not a `CAEmitterLayer` blizzard. Earlier emitter experiments were not finished.
+- This 1.0.0 package has not been installed on a phone by the build that published it. The host gate comes from the proto.13 path, which the repo recorded as the last device-verified snowfall. The flake count and the settings are new.
 
-## Reproducible source layout
+## Files
 
-- `source/source.json`
-- `source/tweaks/SnowTweak/package.json`
-- `source/tweaks/SnowTweak/tweak.js`
+- `source/tweaks/SnowTweak/tweak.js` is the script.
+- `source/tweaks/SnowTweak/package.json` is the metadata.
+- `packages/com.snowtweak.jinsb.snow-1.0.0.json` is the file Jinsb downloads.
+- `repo.json` records the SHA-256 of that file's exact bytes.
 
-The package index SHA-256 is calculated over the exact UTF-8 bytes of `packages/com.snowtweak.jinsb.snow-0.1.0-alpha.1.json`.
-
-## Device test checklist
-
-1. Add the source and confirm the package appears.
-2. Install and enable it on the Home Screen.
-3. Confirm flakes render and icons remain touchable.
-4. Change density, speed, and opacity.
-5. Switch the tweak off and confirm the emitter disappears.
-6. Exit Jinsb and verify its cleanup behavior.
-7. Reopen or rotate SpringBoard and check that no duplicate emitter appears.
-
-Do not treat source parsing or installation as proof of runtime compatibility.
+Older alpha packages were removed from this branch so the source lists one tweak.

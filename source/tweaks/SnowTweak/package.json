@@ -1,19 +1,19 @@
 {
   "id": "com.snowtweak.jinsb.snow",
   "name": "SnowTweak",
-  "version": "0.1.0-alpha.1",
+  "version": "1.0.0",
   "author": "SnowTweak Reborn",
   "section": "Appearance",
-  "description": "Experimental SpringBoard snowfall using a native Core Animation emitter. Desktop only; app and lock-screen coverage are not included.",
+  "description": "White snowflakes falling on the Home Screen, behind the icons and the dock. Non-interactive. Lock Screen, Control Center, notifications, and other apps are not covered.",
   "prefs": [
     {
       "key": "density",
       "title": "Snow density",
       "kind": "slider",
-      "default": 4,
-      "min": 1,
-      "max": 8,
-      "step": 1
+      "default": 12,
+      "min": 6,
+      "max": 18,
+      "step": 3
     },
     {
       "key": "speed",
